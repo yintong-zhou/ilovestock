@@ -5,6 +5,7 @@ import socket
 import sys
 from collections.abc import Iterator
 from contextlib import contextmanager
+from dataclasses import asdict
 from datetime import date, datetime
 from enum import StrEnum
 from pathlib import Path
@@ -26,12 +27,17 @@ from ilovestock import config as cfgmod
 from ilovestock import errorlog, export, history, inputs, screener
 from ilovestock.analysis import Progress as ProgressFn
 from ilovestock.analysis import analyze_many
+from ilovestock.course import effective_config
 from ilovestock.models import DISCLAIMER
+from ilovestock.plus import PlusRun, run_plus
 from ilovestock.providers import finviz
 from ilovestock.providers.base import BENCHMARK
-from ilovestock.providers.cache import CachedProvider
+from ilovestock.providers.cache import DEFAULT_CACHE_DIR, CachedProvider
 from ilovestock.providers.yahoo import YahooProvider
-from ilovestock.report import print_report, screen_table
+from ilovestock.report import print_plus, print_report, screen_table
+from ilovestock.strategy_config import DEFAULTS as STRATEGY_DEFAULTS
+from ilovestock.strategy_config import LABELS, Profile, load_strategies
+from ilovestock.strategy_runs import save_run
 
 app = typer.Typer(help=f"BUY / NO-BUY verdict + trade plan for US stocks. {DISCLAIMER}")
 config_app = typer.Typer(help="Manage the config file.")
@@ -67,6 +73,41 @@ def _fail(msg: str, logged: bool = False) -> None:
     if logged:
         console.print(f"Details: {escape(str(errorlog.LOG_PATH))}")
     raise typer.Exit(1)
+
+
+def _strategy_path(config_file: Path | None) -> Path:
+    return (config_file or cfgmod.CONFIG_PATH).with_name("strategies.toml")
+
+
+def _improved(
+    sec_user_agent: str,
+    parameters: dict,
+    path: Path,
+    progress: ProgressFn,
+    *,
+    tickers: list[str] | None = None,
+    max_results: int = screener.DEFAULT_RESULTS,
+) -> PlusRun:
+    from ilovestock.providers.plus import PlusSources
+
+    if not sec_user_agent:
+        raise cfgmod.ConfigError(
+            f"Set sec_user_agent in {path} to an application name and contact email."
+        )
+    source = PlusSources(sec_user_agent, DEFAULT_CACHE_DIR / "3q-plus")
+    return run_plus(source, parameters, progress=progress, tickers=tickers, max_results=max_results)
+
+
+def _archive(strategy_path: Path, profile: Profile, **payload) -> None:
+    try:
+        saved = save_run(
+            strategy_path.with_name("strategy-runs"),
+            {"profile": profile, "disclaimer": DISCLAIMER, **payload},
+            datetime.now(),
+        )
+    except OSError as e:
+        _fail(f"Could not save the strategy run: {e}", logged=True)
+    console.print(f"Strategy run saved: {escape(str(saved))}")
 
 
 @contextmanager
@@ -105,19 +146,38 @@ def analyze(
     max_tickers: Annotated[
         int, typer.Option(help="Refuse larger runs (each ticker hits Finviz and Yahoo)", min=1)
     ] = inputs.MAX_TICKERS,
+    profile: Annotated[Profile | None, typer.Option(help="Strategy profile")] = None,
 ) -> None:
     """Analyze one or more tickers with the fundamental and technical rules."""
     try:
-        cfg = cfgmod.load(
-            config_file,
-            {
-                "capital": capital,
-                "risk_pct": risk_pct,
-                "max_position_pct": max_position_pct,
-                "r_multiple": r_multiple,
-                "growth_basis": growth_basis and growth_basis.value,
-                "entry_mode": entry_mode and entry_mode.value,
-            },
+        strategy_path = _strategy_path(config_file)
+        settings = load_strategies(strategy_path)
+        selected = settings.resolve(profile)
+        parameters = settings.parameters(selected)
+        if selected != Profile.CURRENT and (
+            allow_missing
+            or any(
+                v is not None
+                for v in (risk_pct, max_position_pct, r_multiple, growth_basis, entry_mode)
+            )
+        ):
+            raise cfgmod.ConfigError("These method overrides are available with Current 3Q")
+        if selected == Profile.IMPROVED and capital is not None:
+            raise cfgmod.ConfigError("Set improved.risk.equity_eur in strategies.toml for 3Q+")
+        cfg = (
+            cfgmod.load(
+                config_file,
+                {
+                    "capital": capital,
+                    "risk_pct": risk_pct,
+                    "max_position_pct": max_position_pct,
+                    "r_multiple": r_multiple,
+                    "growth_basis": growth_basis and growth_basis.value,
+                    "entry_mode": entry_mode and entry_mode.value,
+                },
+            )
+            if selected != Profile.IMPROVED
+            else None
         )
         cli_tickers = [inputs.normalize(t) for t in tickers or []]
         wl = inputs.read_watchlist(watchlist) if watchlist else []
@@ -138,22 +198,53 @@ def analyze(
     if len(all_tickers) > max_tickers:
         _fail(f"{len(all_tickers)} tickers: max {max_tickers} (raise it with --max-tickers)")
 
-    provider = CachedProvider(finviz.FinvizProvider(YahooProvider()))
     console.print(f"[dim]{finviz.WARNING}[/]")
+    if selected == Profile.IMPROVED:
+        try:
+            with _progress("Analyzing with 3Q+") as progress:
+                run = _improved(
+                    settings.sec_user_agent,
+                    parameters,
+                    strategy_path,
+                    progress,
+                    tickers=all_tickers,
+                )
+        except (cfgmod.ConfigError, ValueError) as e:
+            _fail(str(e))
+        except Exception as e:
+            _fail(f"3Q+ analysis failed: {e}", logged=True)
+        print_plus(run, console, detail=detail)
+        _archive(strategy_path, selected, operation="analyze", improved=asdict(run))
+        if formats:
+            for path in export.write_plus_reports(run, formats, out_dir, datetime.now()):
+                console.print(f"Report written: {path}")
+        return
+
+    provider = CachedProvider(finviz.FinvizProvider(YahooProvider()))
+    options = {"course": parameters} if selected == Profile.BASELINE else {}
+    if selected == Profile.BASELINE:
+        console.print(LABELS[selected])
     with _progress("Analyzing") as progress:
         try:
             today = date.today()
-            results = analyze_many(all_tickers, provider, cfg, today, allow_missing, progress)
+            results = analyze_many(
+                all_tickers, provider, cfg, today, allow_missing, progress, **options
+            )
         except Exception as e:
             _fail(f"benchmark {BENCHMARK} not available: {e}", logged=True)
     print_report(results, detail, console)
     if any(r.error for r in results):
         console.print(f"[dim]Data errors: details in {escape(str(errorlog.LOG_PATH))}[/]")
-    if saved := history.append(results, datetime.now()):
+    if selected == Profile.BASELINE:
+        _archive(strategy_path, selected, operation="analyze", results=[asdict(r) for r in results])
+        cfg = effective_config(cfg, parameters)
+    elif saved := history.append(results, datetime.now()):
         noun = "analysis" if saved == 1 else "analyses"
         console.print(f"[dim]History: {saved} {noun} added to {history.HISTORY_PATH}[/]")
     if formats:
-        for path in export.write_reports(results, formats, out_dir, cfg, datetime.now()):
+        for path in export.write_reports(
+            results, formats, out_dir, cfg, datetime.now(), profile=selected
+        ):
             console.print(f"Report written: {path}")
 
 
@@ -174,20 +265,55 @@ def screen(
             "analyze still fails them on it"
         ),
     ] = False,
+    profile: Annotated[Profile | None, typer.Option(help="Strategy profile")] = None,
 ) -> None:
     """Find US-listed stocks that pass every fundamental rule, ranked by quality (ROIC and
     operating margin change). Only stocks with complete Finviz data are searched."""
     try:
-        cfg = cfgmod.load(config_file)
+        strategy_path = _strategy_path(config_file)
+        settings = load_strategies(strategy_path)
+        selected = settings.resolve(profile)
+        parameters = settings.parameters(selected)
+        if include_large and selected != Profile.CURRENT:
+            raise cfgmod.ConfigError("Include large is available with Current 3Q")
+        cfg = cfgmod.load(config_file) if selected != Profile.IMPROVED else None
     except cfgmod.ConfigError as e:
         _fail(str(e))
     today = date.today()
-    provider = CachedProvider(finviz.FinvizProvider(YahooProvider()))
     console.print(f"[dim]{finviz.WARNING}[/]")
+    if selected == Profile.IMPROVED:
+        try:
+            with _progress("Scanning with 3Q+") as progress:
+                run = _improved(
+                    settings.sec_user_agent,
+                    parameters,
+                    strategy_path,
+                    progress,
+                    max_results=max_results,
+                )
+        except (cfgmod.ConfigError, ValueError) as e:
+            _fail(str(e))
+        except Exception as e:
+            _fail(f"3Q+ screening failed: {e}", logged=True)
+        print_plus(run, console, scan=True)
+        _archive(strategy_path, selected, operation="screen", improved=asdict(run))
+        if run.shortlist:
+            path = out or Path("reports") / f"screen-improved-{run.as_of}.txt"
+            _save_watchlist(
+                path, run.shortlist, f"3Q+ sample · {run.as_of} · {DISCLAIMER}", selected
+            )
+        return
+
+    provider = CachedProvider(finviz.FinvizProvider(YahooProvider()))
+    options = {"course": parameters} if selected == Profile.BASELINE else {}
+    if selected == Profile.BASELINE:
+        console.print(LABELS[selected])
     console.print("[dim]Only stocks with complete Finviz data are searched.[/]")
     with _progress("Searching Finviz") as progress:
         try:
-            result = screener.screen(provider, cfg, today, max_results, progress, include_large)
+            result = screener.screen(
+                provider, cfg, today, max_results, progress, include_large, **options
+            )
         except finviz.FinvizError as e:
             _fail(str(e), logged=True)
         except Exception as e:
@@ -206,16 +332,33 @@ def screen(
         console.print("No stock passes every fundamental rule.")
     else:
         console.print(screen_table(result))
-        path = out or Path("reports") / f"screen-{today:%Y-%m-%d}.txt"
-        path.parent.mkdir(parents=True, exist_ok=True)
+        prefix = "screen" if selected == Profile.CURRENT else f"screen-{selected}"
+        path = out or Path("reports") / f"{prefix}-{today:%Y-%m-%d}.txt"
         header = (
-            f"# ilovestock screen {today}: top {len(result.hits)} of {result.passed}"
+            f"ilovestock screen {today}: top {len(result.hits)} of {result.passed}"
             f" by quality score. {DISCLAIMER}"
         )
-        path.write_text("\n".join([header, *(h.ticker for h in result.hits)]) + "\n", "utf-8")
-        console.print(f"Watchlist saved: {escape(str(path))}")
-        console.print(f"Next: ilovestock analyze --watchlist {escape(str(path))}")
+        handoff_profile = (
+            None if selected == settings.default_profile == Profile.CURRENT else selected
+        )
+        _save_watchlist(path, [h.ticker for h in result.hits], header, handoff_profile)
+    if selected == Profile.BASELINE:
+        _archive(strategy_path, selected, operation="screen", screened_on=today, **asdict(result))
     console.print(f"[bold yellow]{DISCLAIMER}[/]")
+
+
+def _save_watchlist(path: Path, tickers: list[str], header: str, profile: Profile | None) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("\n".join([f"# {header}", *tickers]) + "\n", "utf-8")
+    console.print(f"Watchlist saved: {escape(str(path))}")
+    option = f" --profile {profile}" if profile is not None else ""
+    console.print(f"Next: ilovestock analyze{option} --watchlist {escape(str(path))}")
+
+
+@config_app.command("strategies")
+def config_strategies() -> None:
+    """Print the built-in strategy settings in TOML format."""
+    typer.echo(STRATEGY_DEFAULTS.strip())
 
 
 @config_app.command("init")

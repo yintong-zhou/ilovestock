@@ -9,6 +9,7 @@ import pytest
 from ilovestock import export
 from ilovestock.config import load
 from ilovestock.models import CriterionResult, Status, TickerAnalysis, TradePlan, Verdict
+from ilovestock.plus import PlusRun
 
 CFG = load(Path("does-not-exist.toml"))
 NOW = datetime(2026, 10, 20, 15, 4)
@@ -25,6 +26,20 @@ RESULTS = [
     ),
     TickerAnalysis("BBB", Verdict.NO_BUY, ["Data error: boom"], error="boom"),
 ]
+
+
+def test_same_minute_export_preserves_each_profile(tmp_path):
+    current = export.write_reports(RESULTS, ["json"], tmp_path, CFG, NOW)[0]
+    original = current.read_text(encoding="utf-8")
+    baseline = export.write_reports(
+        RESULTS, ["json"], tmp_path, CFG, NOW, profile="baseline_course"
+    )[0]
+    run = PlusRun(NOW.date(), "1.0", "RISK_OFF", None, 0, 0, [], {}, [], [])
+    improved = export.write_plus_reports(run, ["json"], tmp_path, NOW)[0]
+    assert len({current, baseline, improved}) == 3
+    assert current.read_text(encoding="utf-8") == original
+    assert json.loads(baseline.read_text(encoding="utf-8"))["profile"] == "baseline_course"
+    assert json.loads(improved.read_text(encoding="utf-8"))["profile"] == "improved"
 
 
 def test_parse_formats():

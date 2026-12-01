@@ -75,6 +75,50 @@ ilovestock --help
 
 ## Usage
 
+### Choose a strategy
+
+Analysis and Screener offer three profiles. Both CLI commands accept the same
+profile IDs with `--profile`.
+
+| Profile | Selection |
+|---|---|
+| Current 3Q (`current`, default) | The existing rules, settings and analysis history |
+| 3Q Course (`baseline_course`) | The course's YoY fundamental filters and weekly confirmations |
+| 3Q+ (`improved`) | US stock selection, weighted scorecard, market regime, entry signals and indicative size |
+
+```bash
+ilovestock analyze HZO --profile baseline_course --detail
+ilovestock screen --profile improved --max 20
+ilovestock analyze AAPL --profile improved --detail
+```
+
+For 3Q+, add `sec_user_agent = "iLoveStock contact@example.org"` to
+`~/.config/ilovestock/strategies.toml`, using your own contact email.
+You can also set `ILOVESTOCK_SEC_USER_AGENT` before starting the CLI or app.
+This identifies requests to the free SEC EDGAR service. Run
+`ilovestock config strategies` to see the available TOML settings and defaults.
+`default_profile = "improved"` changes the default for new runs. Requests and
+commands with an explicit profile take precedence.
+
+3Q+ uses the same Finviz sample in both views: by default, up to 25 US-listed
+companies per small, mid, large and mega cap band, ordered by market cap within
+each band. Breadth and ranks describe this sample. Its first run can take
+several minutes while prices and filings are cached. The scorecard lists
+unavailable fields and the reasons that block an entry. The evaluation uses quote
+metadata observed by the signal session's close. A first run after that close
+can collect observations for a later session and may report missing data for the
+current signal. Each result shows the timestamp used. SEC facts with a filing
+date only are eligible from the next session. Coverage varies across companies,
+especially for diluted shares, debt, cash and analyst estimates.
+
+A 3Q+ candidate is conditional on the next session's opening price and the
+displayed price limit. Size is indicative and uses the reference price, the
+configured EUR equity, an exchange-rate snapshot and per-trade limits.
+Portfolio checks require actual holdings and cash.
+The two opt-in profiles save JSON snapshots under
+`~/.config/ilovestock/strategy-runs/`. Portfolio exits, trade performance and
+historical backtesting are outside this release.
+
 ### Find candidates (fundamentals first)
 
 ```bash

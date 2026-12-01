@@ -2,6 +2,94 @@
 
 export type Status = 'PASS' | 'FAIL' | 'N/D'
 export type Verdict = 'BUY' | 'BUY*' | 'NO-BUY'
+export type Profile = 'current' | 'baseline_course' | 'improved'
+
+export interface Strategies {
+  default_profile: Profile
+  profiles: Record<Profile, string>
+  edgar_configured: boolean
+}
+
+type MetricValue = number | string | boolean | null
+
+export interface Check {
+  code: string
+  status: string
+  reason: string
+  value: number | string | null
+}
+
+export interface Scorecard {
+  score: number | null
+  tier: string
+  missing_points: number
+  blocks: Record<string, number>
+  criteria: {
+    id: string
+    status: string
+    points: number
+    max: number
+    values: Record<string, MetricValue>
+    reason: string
+  }[]
+}
+
+export interface Signal {
+  kind: string
+  pivot: number
+  pivot_source: string
+  reference_low: number
+  chase_reference: number
+  signal_date: string
+  base_type: number | null
+  base_start: string | null
+  base_end: string | null
+}
+
+export interface Sizing {
+  entry: number | null
+  max_entry: number | null
+  stop: number | null
+  risk_per_share: number | null
+  shares: number
+  binding_constraint: string | null
+  risk_eur: number | null
+  value_eur: number | null
+  reason: string | null
+}
+
+export interface PlusResult {
+  ticker: string
+  price: number | null
+  sector: string | null
+  industry: string | null
+  market_cap: number | null
+  snapshot_observed_at?: string | null
+  universe: Check[]
+  knockouts: Check[]
+  scorecard: Scorecard | null
+  rs_percentile: number | null
+  base?: { type: number; pivot: number; start: string; end: string } | null
+  signal: Signal | null
+  sizing: Sizing | null
+  entry_reasons: string[]
+  candidate: boolean
+  bars: { date: string; close: number }[]
+  error: string | null
+}
+
+export interface PlusRun {
+  as_of: string
+  weights_version: string
+  regime: string
+  breadth: number | null
+  universe_size: number
+  liquid_count: number
+  coverage_errors: string[]
+  sample: Record<string, string>
+  results: PlusResult[]
+  shortlist: string[]
+}
 
 export interface CriterionResult {
   name: string
@@ -25,6 +113,7 @@ export interface TradePlan {
   trailing_stop_8w: number | null
   discarded: string | null
   info: string[]
+  setup_date?: string | null
 }
 
 /** Informative: is the growth profitable? Never changes the verdict (models.Quality). */
@@ -56,6 +145,8 @@ export interface AnalyzeOut {
   data_date: string
   finviz_warning: string
   results: TickerAnalysis[]
+  profile: Profile
+  improved: PlusRun | null
 }
 
 /** One stock from the screener (src/ilovestock/screener.py). */
@@ -77,6 +168,8 @@ export interface ScreenOut {
   passed: number
   errors: string[]
   hits: ScreenHit[]
+  profile: Profile
+  improved: PlusRun | null
 }
 
 /** Latest step of a long run. total 0: unknown; started_at: epoch seconds;

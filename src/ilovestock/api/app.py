@@ -26,10 +26,13 @@ from ilovestock.api.pin import PinError, PinStore, Sessions, Throttle
 from ilovestock.eta import estimate_eta
 from ilovestock.export import SOURCES, data_date
 from ilovestock.models import DISCLAIMER, CriterionResult, TickerAnalysis, Verdict
+from ilovestock.plus import PlusRun, Sources, run_plus
 from ilovestock.providers import finviz
 from ilovestock.providers.base import MarketDataProvider
-from ilovestock.providers.cache import CachedProvider
+from ilovestock.providers.cache import DEFAULT_CACHE_DIR, CachedProvider
 from ilovestock.providers.yahoo import YahooProvider
+from ilovestock.strategy_config import LABELS, Profile, load_strategies
+from ilovestock.strategy_runs import save_run
 
 COOKIE = "ilovestock_session"
 WEB_DIST = Path(__file__).resolve().parents[1] / "static"  # built by `npm run build` in web/
@@ -59,6 +62,7 @@ class AnalyzeIn(BaseModel):
     tickers: list[str] = Field(default_factory=list)
     finviz_url: str | None = None
     allow_missing: bool = False
+    profile: Profile | None = None
 
 
 class AnalyzeOut(BaseModel):
@@ -67,11 +71,14 @@ class AnalyzeOut(BaseModel):
     data_date: str
     finviz_warning: str
     results: list[TickerAnalysis]
+    profile: Profile = Profile.CURRENT
+    improved: PlusRun | None = None
 
 
 class ScreenIn(BaseModel):
     max: int = Field(screener.DEFAULT_RESULTS, ge=1, le=screener.MAX_RESULTS)
     include_large: bool = False
+    profile: Profile | None = None
 
 
 class ProgressOut(BaseModel):
@@ -143,6 +150,8 @@ class ScreenOut(BaseModel):
     passed: int
     errors: list[str]
     hits: list[screener.ScreenHit]
+    profile: Profile = Profile.CURRENT
+    improved: PlusRun | None = None
 
 
 def create_app(
@@ -155,8 +164,30 @@ def create_app(
     log_path: Path | None = None,
     clock: Callable[[], float] = time.monotonic,
     wall: Callable[[], float] = time.time,
+    plus_provider: Sources | None = None,
 ) -> FastAPI:
     app = FastAPI(title="ilovestock", description=DISCLAIMER)
+    strategy_path = (config_path or cfgmod.CONFIG_PATH).with_name("strategies.toml")
+    runs_path = strategy_path.with_name("strategy-runs")
+
+    def improved_source(sec_user_agent: str) -> Sources:
+        if plus_provider is not None:
+            return plus_provider
+        from ilovestock.providers.plus import PlusSources
+
+        if not sec_user_agent:
+            raise cfgmod.ConfigError(
+                f"Set sec_user_agent in {strategy_path} to an application name and contact email."
+            )
+        return PlusSources(sec_user_agent, DEFAULT_CACHE_DIR / "3q-plus")
+
+    def archive_strategy(payload: dict) -> None:
+        try:
+            save_run(runs_path, payload, datetime.now())
+        except OSError as e:
+            logger.exception("Could not save the strategy run")
+            raise HTTPException(500, f"Could not save the strategy run in {runs_path}") from e
+
     app.add_middleware(
         TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost"]
     )  # blocks DNS-rebinding pages from reaching the local API
@@ -279,11 +310,28 @@ def create_app(
         cfgmod.save(cfg, cfg_path)
         return cfg
 
+    @app.get("/api/strategies", dependencies=[Depends(session)])
+    def strategies() -> dict:
+        try:
+            settings = load_strategies(strategy_path)
+        except cfgmod.ConfigError as e:
+            raise HTTPException(422, str(e)) from e
+        return {
+            "default_profile": settings.default_profile,
+            "profiles": LABELS,
+            "edgar_configured": plus_provider is not None or bool(settings.sec_user_agent),
+        }
+
     @app.post("/api/analyze", dependencies=[Depends(session)])
     def analyze(body: AnalyzeIn) -> AnalyzeOut:
         with report("analyze") as progress:
             try:
-                cfg = cfgmod.load(cfg_path)
+                settings = load_strategies(strategy_path)
+                profile = settings.resolve(body.profile)
+                parameters = settings.parameters(profile)
+                cfg = cfgmod.load(cfg_path) if profile != Profile.IMPROVED else None
+                if body.allow_missing and profile != Profile.CURRENT:
+                    raise ValueError("Allow missing is available with Current 3Q")
                 tickers = [inputs.normalize(t) for t in body.tickers]
                 if body.finviz_url:
                     progress("Importing tickers from Finviz", 0, 0)
@@ -301,18 +349,54 @@ def create_app(
                 raise HTTPException(422, f"Too many tickers ({len(tickers)}): max {MAX_TICKERS}")
             try:
                 today = date.today()
-                results = analyze_many(tickers, provider, cfg, today, body.allow_missing, progress)
+                improved = None
+                if profile == Profile.CURRENT:
+                    results = analyze_many(
+                        tickers, provider, cfg, today, body.allow_missing, progress
+                    )
+                elif profile == Profile.BASELINE:
+                    results = analyze_many(
+                        tickers,
+                        provider,
+                        cfg,
+                        today,
+                        progress=progress,
+                        course=parameters,
+                    )
+                else:
+                    improved = run_plus(
+                        improved_source(settings.sec_user_agent),
+                        parameters,
+                        tickers=tickers,
+                        progress=progress,
+                    )
+                    results = []
+            except (cfgmod.ConfigError, ValueError) as e:
+                raise HTTPException(422, str(e)) from e
             except Exception as e:
-                logger.exception("Benchmark data not available: %s", e)
-                raise HTTPException(502, f"Benchmark data not available: {e}") from e
-        history.append(results, datetime.now(), history_path)
-        return AnalyzeOut(
+                label = "3Q+ data" if profile == Profile.IMPROVED else "Benchmark data"
+                logger.exception("%s not available: %s", label, e)
+                raise HTTPException(502, f"{label} not available: {e}") from e
+        out = AnalyzeOut(
             disclaimer=DISCLAIMER,
-            sources=SOURCES,
-            data_date=data_date(results),
+            sources=[
+                "US GAAP quarterly filings: SEC EDGAR",
+                "OHLCV, S&P 500, EURUSD, classification, calendar and estimates: Yahoo Finance",
+                "Sample membership and institutional and insider ownership: Finviz",
+            ]
+            if improved
+            else SOURCES,
+            data_date=improved.as_of.isoformat() if improved else data_date(results),
             finviz_warning=finviz.WARNING,
             results=results,
+            profile=profile,
+            improved=improved,
         )
+        if profile == Profile.CURRENT:
+            history.append(results, datetime.now(), history_path)
+        else:
+            archive_strategy(out.model_dump(mode="json"))
+        return out
 
     @app.post("/api/screen", dependencies=[Depends(session)])
     def screen(body: ScreenIn) -> ScreenOut:
@@ -320,29 +404,61 @@ def create_app(
         # ponytail: synchronous like /api/analyze; the config's max_candidates bound it
         with report("screen") as progress:
             try:
-                result = screener.screen(
-                    provider,
-                    cfgmod.load(cfg_path),
-                    today,
-                    body.max,
-                    progress=progress,
-                    include_large=body.include_large,
-                )
-            except cfgmod.ConfigError as e:
+                settings = load_strategies(strategy_path)
+                profile = settings.resolve(body.profile)
+                parameters = settings.parameters(profile)
+                if body.include_large and profile != Profile.CURRENT:
+                    raise cfgmod.ConfigError("Include large is available with Current 3Q")
+                improved = None
+                if profile == Profile.IMPROVED:
+                    improved = run_plus(
+                        improved_source(settings.sec_user_agent),
+                        parameters,
+                        max_results=body.max,
+                        progress=progress,
+                    )
+                    result = screener.ScreenResult(
+                        improved.universe_size,
+                        sum(
+                            row.scorecard is not None
+                            and row.scorecard.tier in ("PRIMARY", "SECONDARY")
+                            for row in improved.results
+                        ),
+                        [row.ticker for row in improved.results if row.error],
+                        [],
+                    )
+                else:
+                    options = {"course": parameters} if profile == Profile.BASELINE else {}
+                    result = screener.screen(
+                        provider,
+                        cfgmod.load(cfg_path),
+                        today,
+                        body.max,
+                        progress=progress,
+                        include_large=body.include_large,
+                        **options,
+                    )
+            except (cfgmod.ConfigError, ValueError) as e:
                 raise HTTPException(422, str(e)) from e
             except finviz.FinvizError as e:
                 logger.exception("Screen failed: %s", e)
                 raise HTTPException(422, str(e)) from e
             except Exception as e:
                 logger.exception("Screen failed: %s", e)
-                raise HTTPException(502, f"Finviz screener not available: {e}") from e
-        return ScreenOut(
+                label = "3Q+ data" if profile == Profile.IMPROVED else "Finviz screener"
+                raise HTTPException(502, f"{label} not available: {e}") from e
+        out = ScreenOut(
             disclaimer=DISCLAIMER,
             finviz_warning=finviz.WARNING,
-            screened_on=today.isoformat(),
+            screened_on=improved.as_of.isoformat() if improved else today.isoformat(),
             include_large=body.include_large,
+            profile=profile,
+            improved=improved,
             **vars(result),
         )
+        if profile != Profile.CURRENT:
+            archive_strategy(out.model_dump(mode="json"))
+        return out
 
     @app.get("/api/progress", dependencies=[Depends(session)])
     def progress() -> Running:

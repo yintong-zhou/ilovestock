@@ -40,7 +40,7 @@ export default function Watchlist({ onApiError }: { onApiError: (e: unknown) => 
     setBusy((b) => [...b, ticker])
     setFailed((f) => ({ ...f, [ticker]: '' }))
     try {
-      const [r] = (await api.analyze([ticker], null, false)).results
+      const [r] = (await api.analyze([ticker], null, false, 'current')).results
       if (r.error) setFailed((f) => ({ ...f, [ticker]: r.error! }))
       await loadHistory()
     } catch (e) {

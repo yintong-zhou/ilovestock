@@ -2,7 +2,10 @@ import { type FormEvent, useState } from 'react'
 
 import { Button, Field, inputClass, JobProgress, Message, PageHeader, Panel } from '../components'
 import { download, pct, points, rowClick } from '../format'
-import type { ScreenHit, ScreenOut } from '../types'
+import { PlusResults } from '../PlusResults'
+import { analysisHash, profileLabels } from '../strategy'
+import { StrategySelect } from '../StrategySelect'
+import type { Profile, ScreenHit, ScreenOut, Strategies } from '../types'
 
 const MAX_RESULTS = 50 // the list goes to Analysis, which takes at most 50 tickers
 
@@ -28,8 +31,10 @@ function Note({ hit, n }: { hit: ScreenHit; n: number }) {
 
 /** Same content as the terminal's watchlist file: one ticker per line. */
 function downloadWatchlist(out: ScreenOut) {
-  const header = `# ilovestock screen ${out.screened_on}: top ${out.hits.length} of ${out.passed} by quality score. ${out.disclaimer}`
-  const text = [header, ...out.hits.map((h) => h.ticker)].join('\n') + '\n'
+  const tickers = out.improved?.shortlist ?? out.hits.map((h) => h.ticker)
+  const strategy = profileLabels[out.profile ?? 'current']
+  const header = `# ilovestock screen ${out.screened_on}, ${strategy}, ${tickers.length} tickers. ${out.disclaimer}`
+  const text = [header, ...tickers].join('\n') + '\n'
   download(new Blob([text], { type: 'text/plain' }), `screen-${out.screened_on}.txt`)
 }
 
@@ -38,37 +43,42 @@ export default function Screener({
   busy,
   error,
   onSearch,
+  strategies,
 }: {
   result: ScreenOut | null
   busy: boolean // busy and error are owned by App: both survive leaving this page mid-search
   error: string
-  onSearch: (max: number, includeLarge: boolean) => Promise<void>
+  onSearch: (max: number, includeLarge: boolean, profile?: Profile) => Promise<void>
+  strategies: Strategies | null
 }) {
   const [max, setMax] = useState(20)
   const [includeLarge, setIncludeLarge] = useState(false)
+  const [selected, setSelected] = useState<Profile>()
   const [open, setOpen] = useState<string | null>(null)
   const valid = Number.isInteger(max) && max >= 1 && max <= MAX_RESULTS
+  const profile = selected ?? strategies?.default_profile ?? 'current'
+  const defaultReady = selected !== undefined || strategies !== null
+  const tickers = result?.improved?.shortlist ?? result?.hits.map((h) => h.ticker) ?? []
 
   async function submit(e: FormEvent) {
     e.preventDefault()
     setOpen(null)
-    await onSearch(max, includeLarge)
-  }
-
-  function analyzeAll(out: ScreenOut) {
-    window.location.hash = '#analysis/' + encodeURIComponent(out.hits.map((h) => h.ticker).join(','))
+    await onSearch(max, profile === 'current' && includeLarge, profile)
   }
 
   const cols = ['#', 'Ticker', 'Market cap', 'ROIC', 'Op. margin Δ (1y)', 'Quality score']
   return (
     <>
       <PageHeader title="Screener" aside={result && `Screened on ${result.screened_on}`}>
-        Finds US-listed stocks that pass every fundamental rule, ranked by quality.
+        Finds and ranks US-listed stocks using the selected strategy.
       </PageHeader>
 
       <Panel>
         <form onSubmit={submit} className="flex flex-col gap-6">
-          <div className="flex flex-wrap items-end gap-4">
+          <div className="flex flex-wrap items-start gap-4">
+            <div className="w-full sm:w-56">
+              <StrategySelect profile={profile} onChange={setSelected} settings={strategies} busy={busy} />
+            </div>
             <div className="w-40">
               <Field label="Max results" hint={`1 to ${MAX_RESULTS}`}>
                 <input
@@ -81,25 +91,28 @@ export default function Screener({
                 />
               </Field>
             </div>
-            <Button type="submit" className="mb-7" disabled={busy || !valid}>
+            <Button type="submit" className="mt-7" disabled={busy || !valid || !defaultReady}>
               {busy ? 'Searching…' : 'Search'}
             </Button>
           </div>
-          <label className="flex items-center gap-2 text-sm">
-            <input type="checkbox" className="size-4 accent-teal" checked={includeLarge}
-              onChange={(e) => setIncludeLarge(e.target.checked)} />
-            Include large and giant caps: the Market cap rule is skipped, Analysis still fails them on it
-          </label>
+          {profile === 'current' && (
+            <label className="flex items-center gap-2 text-sm">
+              <input type="checkbox" className="size-4 accent-teal" checked={includeLarge}
+                onChange={(e) => setIncludeLarge(e.target.checked)} />
+              Include large and giant caps: the Market cap rule is skipped, Analysis still fails them on it
+            </label>
+          )}
         </form>
-        {busy && <Message kind="info">Checking each candidate takes a few seconds. The maximum number of candidates is in Settings.</Message>}
+        {busy && profile !== 'improved' && <Message kind="info">Checking each candidate takes a few seconds. The maximum number of candidates is in Settings.</Message>}
         <JobProgress job="screen" busy={busy} />
         {error && <Message kind="error">{error}</Message>}
       </Panel>
 
-      {result && (
+      {result?.improved && <PlusResults run={result.improved} screening />}
+      {result && !result.improved && (
         <Panel
           title={`${result.passed} stocks pass every fundamental rule${result.include_large ? ' except Market cap' : ''} · showing the top ${result.hits.length} by quality score`}
-          aside={`${result.candidates} candidates from Finviz`}
+          aside={`${profileLabels[result.profile ?? 'current']} · ${result.candidates} candidates from Finviz`}
         >
           {result.hits.length === 0 ? (
             <Message kind="info">No stock passes every fundamental rule.</Message>
@@ -158,7 +171,7 @@ export default function Screener({
       )}
 
       {/* outside the panel: the table's negative margin would slide under it */}
-      {result && result.errors.length > 0 && (
+      {result && !result.improved && result.errors.length > 0 && (
         <div className="mb-6 -mt-4">
           <Message kind="info">
             Skipped for data errors: {result.errors.join(', ')}.{' '}
@@ -167,10 +180,10 @@ export default function Screener({
         </div>
       )}
 
-      {result && result.hits.length > 0 && (
+      {result && tickers.length > 0 && (
         <div className="mb-6 flex flex-wrap gap-3">
-          <Button type="button" onClick={() => analyzeAll(result)}>
-            Analyze these {result.hits.length}
+          <Button type="button" onClick={() => { window.location.hash = analysisHash(tickers, result.profile ?? 'current') }}>
+            Analyze these {tickers.length}
           </Button>
           <Button type="button" variant="quiet" onClick={() => downloadWatchlist(result)}>
             Save as watchlist
@@ -182,7 +195,7 @@ export default function Screener({
         <footer className="space-y-1 text-sm text-muted">
           <p>{result.disclaimer}</p>
           <p>{result.finviz_warning}</p>
-          <p>Only stocks with complete Finviz data are searched.</p>
+          {!result.improved && <p>Only stocks with complete Finviz data are searched.</p>}
         </footer>
       )}
     </>

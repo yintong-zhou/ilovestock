@@ -7,6 +7,8 @@ from datetime import date
 from ilovestock import inputs
 from ilovestock.analysis import Progress, fundamental_checks
 from ilovestock.config import Config
+from ilovestock.course import effective_config
+from ilovestock.course import selection as course_selection
 from ilovestock.models import Quality, Status
 from ilovestock.providers import finviz
 from ilovestock.providers.base import MarketDataProvider
@@ -37,7 +39,7 @@ def _over(levels, minimum: float) -> int | None:
     return max((x for x in levels if x <= minimum), default=None)
 
 
-def finviz_filters(cfg: Config) -> list[str]:
+def finviz_filters(cfg: Config, *, institutional_positive: bool = True) -> list[str]:
     filters = []
     if cfg.growth_basis == "yoy":  # Finviz has only the year-on-year comparison
         for key, minimum in (("salesqoq", cfg.sales_growth_min), ("epsqoq", cfg.eps_growth_min)):
@@ -48,7 +50,8 @@ def finviz_filters(cfg: Config) -> list[str]:
     own = min((x for x in INST_OWN_UNDER if x >= cfg.institutional_own_max), default=None)
     if own is not None:
         filters.append(f"sh_instown_u{own}")
-    filters.append("sh_insttrans_pos")
+    if institutional_positive:
+        filters.append("sh_insttrans_pos")
     return filters
 
 
@@ -57,7 +60,11 @@ def screener_url(cfg: Config) -> str:
 
 
 def candidates(
-    cfg: Config, include_large: bool = False, progress: Progress | None = None
+    cfg: Config,
+    include_large: bool = False,
+    progress: Progress | None = None,
+    *,
+    course: dict | None = None,
 ) -> list[str]:
     """Pre-filter tickers in the micro/small/mid bands of the config, read by market cap descending:
     large and giant are skipped unless `include_large`, the first nano ends the list (no more
@@ -66,18 +73,31 @@ def candidates(
     A row with no Finviz market cap is skipped, like any other missing filtered value.
     """
     bands = ALLOWED_BANDS + LARGE_BANDS if include_large else ALLOWED_BANDS
+    url = screener_url(cfg)
+    if course is not None:
+        filters = course["fundamental"]
+        bands = tuple(filters["market_cap_classes"])
+        url = (
+            SCREENER_URL
+            + ",".join(
+                finviz_filters(
+                    cfg, institutional_positive=filters["institutional_transactions_min"] >= 0
+                )
+            )
+            + BY_CAP_DESC
+        )
     # each candidate costs Finviz + Yahoo requests, a few seconds: the config caps them
     key = "max_candidates_large" if include_large else "max_candidates"
     limit = int(getattr(cfg, key))
     tickers = []
-    for i, (t, cap) in enumerate(finviz.screener_rows(screener_url(cfg)), 1):
+    for i, (t, cap) in enumerate(finviz.screener_rows(url), 1):
         if i > MAX_ROWS:
             raise finviz.FinvizError(
                 f"more than {MAX_ROWS} Finviz rows above the nano caps. "
                 "Tighten the fundamental thresholds in the config"
             )
         band = None if cap is None else market_cap_band(cap, cfg)
-        if band == "nano":
+        if band == "nano" and "nano" not in bands:
             break
         if band in bands:
             tickers.append(t)
@@ -118,10 +138,16 @@ def screen(
     max_results: int = DEFAULT_RESULTS,
     progress: Progress | None = None,
     include_large: bool = False,
+    *,
+    course: dict | None = None,
 ) -> ScreenResult:
     """With `include_large`, large and giant caps are searched and the Market cap rule is skipped:
     `analyze` still fails them on it (user's decision)."""
-    tickers = candidates(cfg, include_large, progress)
+    if course is not None:
+        cfg = effective_config(cfg, course)
+        tickers = candidates(cfg, include_large, progress, course=course)
+    else:
+        tickers = candidates(cfg, include_large, progress)
     n = len(tickers)
     passed: list[tuple[str, str | None, Quality]] = []
     errors = []
@@ -135,7 +161,10 @@ def screen(
                 errors.append(t)
                 continue
             daily = provider.history(t, SCREEN_PERIOD)
-            fund_results, earn = fundamental_checks(fund, daily, cfg, today)
+            if course is None:
+                fund_results, earn = fundamental_checks(fund, daily, cfg, today)
+            else:
+                fund_results, earn = course_selection(fund, daily, cfg, today, course)
             q = quality(fund)
         except Exception:  # unofficial sources: skip the ticker, keep the search going
             logger.warning("Skipped: data error", exc_info=True, extra={"ticker": t})

@@ -106,7 +106,7 @@ export default function Settings({ onApiError }: { onApiError: (e: unknown) => v
     if (!cfg) return
     try {
       setCfg(await api.putConfig(cfg))
-      setMsg({ kind: 'info', text: 'Settings saved. The next analysis uses them, in the web app and in the CLI.' })
+      setMsg({ kind: 'info', text: 'Current 3Q settings saved.' })
     } catch (err) {
       setMsg({ kind: 'error', text: (err as Error).message })
       onApiError(err)
@@ -116,8 +116,7 @@ export default function Settings({ onApiError }: { onApiError: (e: unknown) => v
   return (
     <>
       <PageHeader title="Settings">
-        The same config file as the CLI. Technical indicator parameters are fixed by the method and
-        cannot be changed.
+        Configure Current 3Q here. The course and 3Q+ profile rules live in <code>strategies.toml</code>.
       </PageHeader>
       <PinForm onApiError={onApiError} />
       {cfg && (

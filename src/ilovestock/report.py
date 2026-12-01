@@ -14,6 +14,7 @@ from ilovestock.models import (
     TradePlan,
     Verdict,
 )
+from ilovestock.plus import PlusRun
 from ilovestock.screener import ScreenResult
 
 STATUS_STYLE = {Status.PASS: "green", Status.FAIL: "red", Status.ND: "yellow"}
@@ -22,6 +23,61 @@ QUALITY_NOTE = "informative, does not change the verdict"
 
 def _fmt(v: float | None) -> str:
     return "N/D" if v is None else f"{v:,.2f}"
+
+
+def print_plus(run: PlusRun, console: Console, *, detail: bool = False, scan: bool = False) -> None:
+    breadth = f"{run.breadth:.1%}" if run.breadth is not None else "N/D"
+    console.print(
+        f"3Q+ · {run.as_of} · {run.regime} · breadth {breadth} · "
+        f"{run.liquid_count}/{run.universe_size} liquid · weights {run.weights_version}"
+    )
+    if run.coverage_errors:
+        console.print(f"Coverage gaps: {escape(', '.join(run.coverage_errors))}")
+    table = Table()
+    for label in ("Ticker", "Tier", "Score", "Signal", "Shares", "Entry status"):
+        table.add_column(label)
+    selected = set(run.shortlist) if scan and not detail else None
+    for row in run.results:
+        if selected is not None and row.ticker not in selected:
+            continue
+        card = row.scorecard
+        exclusions = [
+            r.code for r in [*row.universe, *row.knockouts] if r.status in ("FAIL", "MISSING_DATA")
+        ]
+        reasons = [*exclusions, *row.entry_reasons]
+        table.add_row(
+            row.ticker,
+            card.tier if card else "—",
+            _fmt(card.score) if card else "—",
+            row.signal.kind if row.signal else "—",
+            str(row.sizing.shares) if row.sizing else "—",
+            "CANDIDATE" if row.candidate else escape(row.error or ", ".join(reasons)),
+        )
+    console.print(table)
+    if scan and not run.shortlist:
+        console.print("No PRIMARY or SECONDARY stocks in the sample.")
+    if detail:
+        for row in run.results:
+            if not row.scorecard:
+                continue
+            console.print(
+                f"[bold]{row.ticker}[/] · missing {row.scorecard.missing_points} points · "
+                + ", ".join(f"{key} {value}" for key, value in row.scorecard.blocks.items())
+            )
+            for rule in row.scorecard.criteria:
+                console.print(
+                    escape(
+                        f"  {rule.id} {rule.status} {rule.points}/{rule.max} "
+                        f"{rule.values} {rule.reason}".strip()
+                    )
+                )
+            if plan := row.sizing:
+                console.print(
+                    f"  Next open ≤ {_fmt(plan.max_entry)} USD · stop {_fmt(plan.stop)} USD · "
+                    f"risk {_fmt(plan.risk_eur)} EUR · cap {plan.binding_constraint or 'N/D'}"
+                )
+    console.print("Sizing is indicative. Portfolio constraints require actual holdings and cash.")
+    console.print(f"[bold yellow]{DISCLAIMER}[/]")
 
 
 def _roic(q: Quality) -> str:
@@ -67,7 +123,9 @@ VERDICT_STYLE = {
 
 def summary(results: list[TickerAnalysis]) -> Table:
     t = Table(title="ilovestock: verdicts")
-    for col in ("Ticker", "Verdict", "Entry", "Stop", "Target", "Shares", "FAIL / N/D criteria"):
+    dated = any(r.plan and r.plan.setup_date for r in results)
+    entry = ("Ref. entry", "Setup session") if dated else ("Entry",)
+    for col in ("Ticker", "Verdict", *entry, "Stop", "Target", "Shares", "FAIL / N/D criteria"):
         t.add_column(col)
     for r in results:
         p = r.plan
@@ -76,6 +134,7 @@ def summary(results: list[TickerAnalysis]) -> Table:
             r.ticker,
             f"[{style}]{r.verdict}[/]",
             _fmt(p.entry if p else None),
+            *([str(p.setup_date) if p and p.setup_date else "N/D"] if dated else []),
             _fmt(p.stop if p else None),
             _fmt(p.target if p else None),
             str(p.shares) if p else "N/D",
@@ -97,8 +156,9 @@ def _criteria_table(title: str, items: list[CriterionResult]) -> Table:
 
 def plan_lines(p: TradePlan) -> list[str]:
     """Trade plan as plain text lines (shared by terminal and file reports)."""
+    entry = "Reference entry" if p.setup_date else "Entry"
     lines = [
-        f"Entry {p.entry:.2f}  Stop {p.stop:.2f}  Target {_fmt(p.target)}",
+        f"{entry} {p.entry:.2f}  Stop {p.stop:.2f}  Target {_fmt(p.target)}",
         f"Shares {p.shares} (constraint: {p.binding or 'N/D'}), value {p.position_value:,.2f}",
         f"Max loss {p.max_loss:,.2f}, effective risk {p.effective_risk:,.2f}"
         f" (profile {p.risk_band})",
@@ -106,6 +166,8 @@ def plan_lines(p: TradePlan) -> list[str]:
         f"{_fmt(p.trailing_stop_8w)} (8w, faster exit)",
         *p.info,
     ]
+    if p.setup_date:
+        lines.insert(0, f"Setup session {p.setup_date}")
     if p.discarded:
         lines.append(f"Discarded: {p.discarded}")
     return lines

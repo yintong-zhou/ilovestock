@@ -298,10 +298,15 @@ export function PlanDetails({ plan }: { plan: TradePlan }) {
   return (
     <div className="rounded-md border border-line bg-well p-6">
       <h3 className="mb-4 font-semibold text-muted">Trade plan</h3>
+      {plan.setup_date && (
+        <p className="mb-4 text-sm text-muted">
+          Setup session <time dateTime={plan.setup_date}>{plan.setup_date}</time>
+        </p>
+      )}
       <div className="mb-6 grid grid-cols-3 gap-4">
         {(
           [
-            ['Entry', plan.entry, 'text-text'],
+            [plan.setup_date ? 'Ref. entry' : 'Entry', plan.entry, 'text-text'],
             ['Stop', plan.stop, 'text-fail'],
             ['Target', plan.target, 'text-pass'],
           ] as const

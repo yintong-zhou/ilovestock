@@ -85,6 +85,7 @@ class TradePlan:
     trailing_stop_8w: float | None = None
     discarded: str | None = None  # reason the trade is not valid
     info: list[str] = field(default_factory=list)  # informational, non-blocking
+    setup_date: date | None = None  # session that supplied a dated reference entry
 
 
 @dataclass

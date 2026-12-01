@@ -1,0 +1,199 @@
+from datetime import date
+
+import pytest
+import requests
+
+from ilovestock.providers.base import DataError
+
+
+def filing(end, filed, val, *, start=None, form="10-Q", accn=None):
+    row = {"end": end, "filed": filed, "val": val, "form": form, "accn": accn or filed}
+    if start is not None:
+        row["start"] = start
+    return row
+
+
+def payload(**tags):
+    facts = {}
+    for tag, observations in tags.items():
+        if tag == "EarningsPerShareDiluted":
+            unit = "USD/shares"
+        elif tag in {
+            "WeightedAverageNumberOfDilutedSharesOutstanding",
+            "CommonStockSharesOutstanding",
+        }:
+            unit = "shares"
+        else:
+            unit = "USD"
+        facts[tag] = {"units": {unit: observations}}
+    return {"cik": 1234, "facts": {"us-gaap": facts}}
+
+
+def test_filings_and_later_restatements_are_cut_off_by_availability():
+    from ilovestock.providers.edgar import parse_companyfacts
+
+    early = filing("2024-03-31", "2024-05-08", 100, start="2024-01-01")
+    late = filing("2024-03-31", "2024-08-08", 115, start="2024-01-01", form="10-Q/A")
+    next_q = filing("2024-06-30", "2024-08-08", 120, start="2024-04-01")
+    facts = payload(Revenues=[late, next_q, early])
+
+    assert parse_companyfacts(facts, date(2024, 5, 1)) == []
+    assert parse_companyfacts(facts, date(2024, 5, 8)) == []  # filing time unavailable
+    before = parse_companyfacts(facts, date(2024, 8, 8))
+    assert [(q.period_end, q.available_date, q.values["revenue"]) for q in before] == [
+        (date(2024, 3, 31), date(2024, 5, 8), 100)
+    ]
+    after = parse_companyfacts(facts, date(2024, 8, 9))
+    assert [q.values["revenue"] for q in after] == [120, 115]
+
+
+def test_ytd_flows_divide_into_adjacent_quarters_without_differencing_eps():
+    from ilovestock.providers.edgar import parse_companyfacts
+
+    def ytd(q_end, filed, value, form="10-Q"):
+        return filing(q_end, filed, value, start="2024-01-01", form=form)
+
+    sales = [
+        ytd("2024-03-31", "2024-05-01", 100),
+        ytd("2024-06-30", "2024-08-01", 230),
+        ytd("2024-09-30", "2024-11-01", 360),
+        ytd("2024-12-31", "2025-02-01", 530, "10-K"),
+    ]
+    facts = payload(
+        Revenues=sales,
+        NetCashProvidedByUsedInOperatingActivities=[
+            ytd("2024-09-30", "2024-11-01", 70),
+            ytd("2024-12-31", "2025-02-01", 93, "10-K"),
+            filing("2024-09-30", "2025-04-01", 78, start="2024-01-01", form="10-Q/A"),
+        ],
+        EarningsPerShareDiluted=[
+            ytd("2024-09-30", "2024-11-01", 3),
+            ytd("2024-12-31", "2025-02-01", 5, "10-K"),
+        ],
+        WeightedAverageNumberOfDilutedSharesOutstanding=[
+            ytd("2024-09-30", "2024-11-01", 100),
+            ytd("2024-12-31", "2025-02-01", 101, "10-K"),
+        ],
+    )
+
+    quarters = parse_companyfacts(facts, date(2025, 5, 1))
+    assert [q.values["revenue"] for q in quarters] == [170, 130, 130, 100]
+    assert quarters[0].values["cfo"] == 23
+    assert quarters[0].available_date == date(2025, 2, 1)
+    assert "eps_diluted" not in quarters[0].values
+    assert "shares_diluted_weighted" not in quarters[0].values
+
+
+def test_cash_and_debt_require_complete_compatible_components():
+    from ilovestock.providers.edgar import parse_companyfacts
+
+    def point(value, accession="new"):
+        return filing("2024-09-30", "2024-11-01", value, accn=accession)
+
+    facts = payload(
+        OperatingIncomeLoss=[
+            filing("2024-09-30", "2024-11-01", 50, start="2024-07-01", accn="new")
+        ],
+        CashAndCashEquivalentsAtCarryingValue=[point(15), point(10, "old")],
+        MarketableSecuritiesCurrent=[point(5)],
+        LongTermDebtNoncurrent=[point(20)],
+        LongTermDebtCurrent=[point(6)],
+        CommercialPaper=[point(5, "old")],
+    )
+
+    [q] = parse_companyfacts(facts, date(2024, 11, 2))
+    assert q.values["cash_and_short_term_investments"] == 20
+    assert "total_debt" not in q.values
+    facts["facts"]["us-gaap"]["CommercialPaper"]["units"]["USD"].append(point(7))
+    [q] = parse_companyfacts(facts, date(2024, 11, 2))
+    assert q.values["total_debt"] == 33
+
+
+def test_mismatched_cumulative_periods_and_fiscal_gaps_stay_missing():
+    from ilovestock.providers.edgar import consecutive_quarters, parse_companyfacts
+
+    facts = payload(
+        Revenues=[
+            filing("2024-03-31", "2024-05-01", 90, start="2024-01-01"),
+            filing("2024-09-30", "2024-11-01", 150, start="2024-07-01"),
+        ],
+        NetCashProvidedByUsedInOperatingActivities=[
+            filing("2024-06-30", "2024-08-01", 25, start="2024-01-03"),
+            filing("2024-09-30", "2024-11-01", 40, start="2024-01-01"),
+        ],
+    )
+
+    quarters = parse_companyfacts(facts, date(2024, 11, 2))
+    assert "cfo" not in quarters[0].values
+    assert [q.period_end for q in consecutive_quarters(quarters)] == [date(2024, 9, 30)]
+
+
+def test_cover_share_count_preserves_effective_date_for_split_adjustment():
+    from ilovestock.providers.edgar import parse_companyfacts
+
+    facts = payload(Revenues=[filing("2024-03-31", "2024-05-08", 100, start="2024-01-01")])
+    facts["facts"]["dei"] = {
+        "EntityCommonStockSharesOutstanding": {
+            "units": {"shares": [filing("2024-04-28", "2024-05-08", 500)]}
+        }
+    }
+
+    [q] = parse_companyfacts(facts, date(2024, 5, 9))
+    assert q.values["shares_outstanding"] == 500
+    assert q.field_period_ends["shares_outstanding"] == date(2024, 4, 28)
+
+
+def test_provider_disk_cache_preserves_cutoff_and_distinguishes_missing_issuer(
+    tmp_path, monkeypatch
+):
+    from ilovestock.providers.edgar import EdgarProvider
+
+    class Response:
+        status_code = 200
+
+        def __init__(self, data):
+            self.data = data
+
+        def json(self):
+            return self.data
+
+        def raise_for_status(self):
+            pass
+
+    def get(url, headers, timeout):
+        assert headers["User-Agent"] == "iLoveStock dev@example.com"
+        assert all(seconds > 0 for seconds in timeout)
+        if url.endswith("company_tickers_exchange.json"):
+            return Response(
+                {
+                    "fields": ["cik", "name", "ticker", "exchange"],
+                    "data": [[1234, "Test Corp", "XYZ-A", "NYSE"]],
+                }
+            )
+        assert url.endswith("companyfacts/CIK0000001234.json")
+        return Response(
+            payload(Revenues=[filing("2024-03-31", "2024-05-08", 100, start="2024-01-01")])
+        )
+
+    monkeypatch.setattr("requests.get", get)
+    provider = EdgarProvider("iLoveStock dev@example.com", tmp_path)
+    assert provider.quarters("XYZ.A", date(2024, 5, 9))[0].values["revenue"] == 100
+
+    def unavailable(*args, **kwargs):
+        raise requests.Timeout("unavailable")
+
+    monkeypatch.setattr("requests.get", unavailable)
+    cached = EdgarProvider("iLoveStock dev@example.com", tmp_path)
+    assert cached.quarters("XYZ.A", date(2024, 5, 1)) == []
+    assert cached.quarters("UNKNOWN", date(2024, 5, 9)) == []
+    with pytest.raises(DataError, match="EDGAR"):
+        EdgarProvider("iLoveStock dev@example.com", tmp_path / "empty").quarters(
+            "XYZ.A", date(2024, 5, 9)
+        )
+
+
+def test_provider_requires_declared_contact(tmp_path):
+    from ilovestock.providers.edgar import EdgarProvider
+
+    with pytest.raises(ValueError, match="User-Agent"):
+        EdgarProvider("just an app name", tmp_path)

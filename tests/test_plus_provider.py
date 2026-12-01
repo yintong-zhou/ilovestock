@@ -1,0 +1,287 @@
+from datetime import date
+from types import SimpleNamespace
+
+import pandas as pd
+import pytest
+
+
+def test_sample_uses_cap_buckets_and_reuses_closed_session(tmp_path, monkeypatch):
+    from ilovestock.providers.plus import PlusSources
+
+    def rows(url):
+        assert "geo_usa" in url and "o=-marketcap" in url
+        band = url.split("cap_")[1].split("&", 1)[0].upper()
+        yield "SHARED", 100
+        yield band, 80
+        yield "UNCHOSEN", 60
+
+    monkeypatch.setattr("ilovestock.providers.finviz.screener_rows", rows)
+    source = PlusSources("iLoveStock dev@example.com", tmp_path)
+    session = date(2026, 6, 9)
+    expected = {"SHARED": "small", "SMALL": "small", "MID": "mid", "LARGE": "large", "MEGA": "mega"}
+    assert source.sample(2, False, session) == expected
+
+    def unavailable(*_):
+        raise RuntimeError("network unavailable")
+
+    monkeypatch.setattr("ilovestock.providers.finviz.screener_rows", unavailable)
+    assert PlusSources("iLoveStock dev@example.com", tmp_path).sample(2, False, session) == expected
+    with pytest.raises(RuntimeError, match="network unavailable"):
+        source.sample(2, True, session)
+
+
+def test_history_preserves_split_events_and_drops_incomplete_session(tmp_path, monkeypatch):
+    from ilovestock.providers.plus import PlusSources
+
+    now = pd.Timestamp("2026-06-09 15:00:00", tz="America/New_York")
+    monkeypatch.setattr("ilovestock.providers.plus._now", lambda: now)
+
+    class Ticker:
+        history_metadata = {"currency": "USD"}
+
+        def history(self, *, period, auto_adjust, actions):
+            assert period == "2y" and auto_adjust is False and actions
+            return pd.DataFrame(
+                {
+                    "Open": [98, 102],
+                    "High": [103, 105],
+                    "Low": [96, 101],
+                    "Close": [100, 103],
+                    "Adj Close": [95, 98],
+                    "Volume": [200, 300],
+                    "Stock Splits": [2, 0],
+                },
+                index=pd.date_range("2026-06-08", periods=2, tz="America/New_York"),
+            )
+
+    monkeypatch.setattr("ilovestock.providers.plus.yf.Ticker", lambda _: Ticker())
+    daily = PlusSources("iLoveStock dev@example.com", tmp_path).history("TES.T")
+    assert daily["Close"].tolist() == [100]
+    assert daily["Stock Splits"].tolist() == [2]
+    assert daily.index.tolist() == [pd.Timestamp("2026-06-08")]
+
+
+def test_price_cache_rolls_at_scheduled_early_close_without_yahoo_close(tmp_path, monkeypatch):
+    from ilovestock.providers.plus import PlusSources
+
+    now = at_ny("2026-11-27 12:45")
+    monkeypatch.setattr("ilovestock.providers.plus._now", lambda: now)
+
+    class Ticker:
+        history_metadata = {"currency": "USD"}
+
+        def history(self, **_):
+            return pd.DataFrame(
+                {
+                    "Open": [98, 102],
+                    "High": [103, 105],
+                    "Low": [96, 101],
+                    "Close": [100, 103],
+                    "Volume": [200, 300],
+                },
+                index=pd.DatetimeIndex(["2026-11-25", "2026-11-27"], tz="America/New_York"),
+            )
+
+    monkeypatch.setattr("ilovestock.providers.plus.yf.Ticker", lambda _: Ticker())
+    source = PlusSources("iLoveStock dev@example.com", tmp_path)
+    assert source.history("TEST")["Close"].tolist() == [100]
+    now = at_ny("2026-11-27 13:15")
+    assert source.history("TEST")["Close"].tolist() == [100, 103]
+
+
+def test_snapshot_is_date_bounded_and_only_uses_known_ownership_and_estimates(
+    tmp_path, monkeypatch
+):
+    from ilovestock.providers.plus import PlusSources
+
+    now = pd.Timestamp("2026-06-09 18:00:00", tz="America/New_York")
+    monkeypatch.setattr("ilovestock.providers.plus._now", lambda: now)
+
+    class Ticker:
+        info = {
+            "quoteType": "EQUITY",
+            "exchange": "NMS",
+            "sector": "Technology",
+            "industry": "Software",
+            "financialCurrency": "USD",
+        }
+        calendar = {"Earnings Date": [date(2026, 6, 10)]}
+        _analysis = SimpleNamespace(
+            _earnings_trend=[
+                {
+                    "period": "0y",
+                    "endDate": "2026-12-31",
+                    "epsTrend": {
+                        "current": {"raw": 2.4},
+                        "60daysAgo": {"raw": 2},
+                    },
+                },
+                {
+                    "period": "+1y",
+                    "endDate": "2027-12-31",
+                    "epsTrend": {
+                        "current": {"raw": 2.8},
+                        "60daysAgo": {"raw": 2.8},
+                    },
+                },
+                {"period": "+5y", "growth": {"raw": 0.18}},
+            ]
+        )
+
+        def get_earnings_estimate(self):
+            return pd.DataFrame(
+                {"avg": [2.4, 2.8], "numberOfAnalysts": [4, 5]}, index=["0y", "+1y"]
+            )
+
+        def get_earnings_dates(self, limit):
+            assert limit > 0
+            return pd.DataFrame(
+                {"Reported EPS": [1.01, float("nan")], "EPS Estimate": [1, 1.1]},
+                index=pd.DatetimeIndex(
+                    ["2026-05-01 17:00", "2026-06-10 08:00"], tz="America/New_York"
+                ),
+            )
+
+        def get_earnings_history(self):
+            return pd.DataFrame(
+                {"epsActual": [1.01], "epsEstimate": [1]}, index=pd.DatetimeIndex(["2026-03-31"])
+            )
+
+    monkeypatch.setattr("ilovestock.providers.plus.yf.Ticker", lambda _: Ticker())
+    monkeypatch.setattr(
+        "finviz.get_stock",
+        lambda _: {
+            "Ticker": "TEST",
+            "Insider Own": "6.5%",
+            "Inst Own": "59%",
+            "Inst Trans": "-1.6%",
+            "Insider Trans": "3%",
+        },
+    )
+    source = PlusSources("iLoveStock dev@example.com", tmp_path)
+    live = source.snapshot("TEST", now.date())
+    assert (live.instrument_type, live.us_listing, live.sector) == ("EQUITY", True, "Technology")
+    assert (live.insider_ownership, live.institutional_ownership, live.institutional_change) == (
+        0.065,
+        0.59,
+        -0.016,
+    )
+    assert live.insider_net_buy is None
+    assert (live.eps_fy1, live.eps_fy2, live.long_term_growth) == (2.4, 2.8, 0.18)
+    assert live.rev_fy1 == pytest.approx(0.2)
+    assert live.rev_fy2 == 0
+    assert live.revision_trends[60] == (pytest.approx(0.2), 0)
+    assert live.next_earnings == date(2026, 6, 10)
+    assert live.last_earnings == date(2026, 5, 1)
+    assert live.last_earnings_after_close is True
+    assert live.report_period_end == date(2026, 3, 31)
+    assert live.eps_beat is True and live.revenue_beat is None
+
+    monkeypatch.setattr("ilovestock.providers.plus._now", lambda: now + pd.Timedelta(days=1))
+    assert source.snapshot("TEST", now.date()) == live
+    older = source.snapshot("TEST", date(2026, 5, 1))
+    assert (older.sector, older.eps_fy1, older.next_earnings, older.observed_at) == (None,) * 4
+
+
+def test_fresh_snapshot_cannot_cross_new_york_midnight(tmp_path, monkeypatch):
+    from ilovestock.providers.plus import PlusSources
+
+    now = pd.Timestamp("2026-06-09 23:59:59", tz="America/New_York")
+    monkeypatch.setattr("ilovestock.providers.plus._now", lambda: now)
+
+    class Ticker:
+        @property
+        def info(self):
+            nonlocal now
+            now += pd.Timedelta(seconds=2)
+            return {"quoteType": "ETF", "exchange": "PCX", "sector": "Fund"}
+
+    monkeypatch.setattr("ilovestock.providers.plus.yf.Ticker", lambda _: Ticker())
+    result = PlusSources("iLoveStock dev@example.com", tmp_path).snapshot("TEST", date(2026, 6, 9))
+    assert result.instrument_type is None and result.observed_at is None
+
+
+@pytest.fixture
+def dated_quotes(monkeypatch):
+    state = SimpleNamespace(now=None, broken=False)
+    monkeypatch.setattr("ilovestock.providers.plus._now", lambda: state.now)
+
+    class Ticker:
+        @property
+        def info(self):
+            if state.broken:
+                raise RuntimeError("quote feed unavailable")
+            return {"quoteType": "ETF", "exchange": "PCX", "sector": state.now.isoformat()}
+
+    monkeypatch.setattr("ilovestock.providers.plus.yf.Ticker", lambda _: Ticker())
+    return state
+
+
+def at_ny(when):
+    return pd.Timestamp(when, tz="America/New_York")
+
+
+def test_monday_preopen_snapshot_cannot_score_friday(tmp_path, dated_quotes):
+    from ilovestock.providers.plus import PlusSources
+
+    source = PlusSources("iLoveStock dev@example.com", tmp_path)
+    dated_quotes.now = at_ny("2026-06-12 17:00")
+    source.snapshot("TEST", dated_quotes.now.date())
+    dated_quotes.now = at_ny("2026-06-15 08:00")
+    friday = source.snapshot("TEST", dated_quotes.now.date(), cutoff=at_ny("2026-06-12 16:00"))
+    assert friday.observed_at is None and friday.instrument_type is None
+    monday = source.snapshot("TEST", dated_quotes.now.date())
+    assert monday.observed_at == at_ny("2026-06-15 08:00")
+
+
+@pytest.mark.parametrize(
+    ("trading_day", "late", "close"),
+    [("2026-06-12", "17:00", "16:00"), ("2026-11-27", "13:15", "13:00")],
+)
+def test_late_capture_preserves_preclose_vintage(tmp_path, dated_quotes, trading_day, late, close):
+    from ilovestock.providers.plus import PlusSources
+
+    source = PlusSources("iLoveStock dev@example.com", tmp_path)
+    dated_quotes.now = at_ny(f"{trading_day} 12:30")
+    early = source.snapshot("TEST", dated_quotes.now.date())
+    dated_quotes.now = at_ny(f"{trading_day} {late}")
+    after = source.snapshot("TEST", dated_quotes.now.date())
+    timely = source.snapshot(
+        "TEST", dated_quotes.now.date(), cutoff=at_ny(f"{trading_day} {close}")
+    )
+    assert early.observed_at != after.observed_at
+    assert timely == early
+
+
+def test_missing_or_unavailable_quote_can_reuse_only_previous_session(tmp_path, dated_quotes):
+    from ilovestock.providers.plus import PlusSources
+
+    source = PlusSources("iLoveStock dev@example.com", tmp_path)
+    dated_quotes.now = at_ny("2026-06-11 17:00")
+    previous = source.snapshot("TEST", dated_quotes.now.date())
+    dated_quotes.now = at_ny("2026-06-15 08:00")
+    dated_quotes.broken = True
+    assert (
+        source.snapshot("TEST", dated_quotes.now.date(), cutoff=at_ny("2026-06-12 16:00"))
+        == previous
+    )
+
+    dated_quotes.now = at_ny("2026-06-15 17:00")
+    too_old = source.snapshot("TEST", dated_quotes.now.date(), cutoff=at_ny("2026-06-15 16:00"))
+    assert too_old.observed_at is None and too_old.instrument_type is None
+
+
+def test_arbitrary_historical_cutoff_does_not_fetch_live_quotes(
+    tmp_path, dated_quotes, monkeypatch
+):
+    from ilovestock.providers.plus import PlusSources
+
+    dated_quotes.now = at_ny("2026-06-18 17:00")
+
+    def unexpected_quote(*_):
+        pytest.fail("historic cutoff triggered a live quote fetch")
+
+    monkeypatch.setattr("ilovestock.providers.plus.yf.Ticker", unexpected_quote)
+    source = PlusSources("iLoveStock dev@example.com", tmp_path)
+    actual = source.snapshot("TEST", dated_quotes.now.date(), cutoff=at_ny("2026-06-12 16:00"))
+    assert actual.observed_at is None

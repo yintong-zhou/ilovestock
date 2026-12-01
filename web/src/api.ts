@@ -1,4 +1,4 @@
-import type { AnalyzeOut, AppConfig, HistoryEdit, HistoryRow, LogOut, PinStatus, Running, ScreenOut } from './types'
+import type { AnalyzeOut, AppConfig, HistoryEdit, HistoryRow, LogOut, PinStatus, Profile, Running, ScreenOut, Strategies } from './types'
 
 export class ApiError extends Error {
   status: number
@@ -40,10 +40,11 @@ export const api = {
     request<void>('POST', '/api/pin/change', { current_pin, new_pin }),
   getConfig: () => request<AppConfig>('GET', '/api/config'),
   putConfig: (cfg: AppConfig) => request<AppConfig>('PUT', '/api/config', cfg),
-  analyze: (tickers: string[], finviz_url: string | null, allow_missing: boolean) =>
-    request<AnalyzeOut>('POST', '/api/analyze', { tickers, finviz_url, allow_missing }),
-  screen: (max: number, include_large: boolean) =>
-    request<ScreenOut>('POST', '/api/screen', { max, include_large }),
+  strategies: () => request<Strategies>('GET', '/api/strategies'),
+  analyze: (tickers: string[], finviz_url: string | null, allow_missing: boolean, profile?: Profile) =>
+    request<AnalyzeOut>('POST', '/api/analyze', { tickers, finviz_url, allow_missing, profile }),
+  screen: (max: number, include_large: boolean, profile?: Profile) =>
+    request<ScreenOut>('POST', '/api/screen', { max, include_large, profile }),
   history: () => request<HistoryRow[]>('GET', '/api/history'),
   editHistory: (id: string, changes: HistoryEdit) => request<HistoryRow>('PATCH', `/api/history/${encodeURIComponent(id)}`, changes),
   deleteHistory: (id: string) => request<void>('DELETE', `/api/history/${encodeURIComponent(id)}`),

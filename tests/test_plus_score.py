@@ -1,0 +1,131 @@
+import pytest
+
+from ilovestock.strategy_config import load_strategies
+
+
+@pytest.fixture
+def cfg(tmp_path):
+    return load_strategies(tmp_path / "strategies.toml").improved
+
+
+def test_tiers_normalize_only_missing_points(cfg):
+    from ilovestock.plus_score import tier_for
+
+    assert tier_for(60, 10, cfg) == (66.67, "SECONDARY")
+    assert tier_for(60, 25, cfg) == (80, "INSUFFICIENT_DATA")
+
+
+@pytest.mark.parametrize(
+    "base, status", [(0.01, "NOT_APPLICABLE"), (-0.10, "NOT_APPLICABLE"), (0.40, "PASS")]
+)
+def test_only_valid_eps_bases_get_growth_points(cfg, base, status):
+    from ilovestock.plus_score import fundamental_metrics, score
+
+    values = [{"eps_diluted": x} for x in [0.52, 0.52, 0.52, 0.52, base, base, base, base]]
+    rules = score(fundamental_metrics(values, 50, cfg), cfg).criteria
+    result = next(r for r in rules if r.id == "G-02")
+    assert result.status == status
+    if status == "PASS":
+        assert result.values["yoy_k0"] == pytest.approx(0.30)
+
+
+def test_yoy_detects_growth_while_strict_sequential_detects_seasonality(cfg):
+    from ilovestock.plus_score import fundamental_metrics, score
+
+    quarters = [{"revenue": x} for x in [200, 135, 130, 125, 160, 108, 104, 100]]
+    metrics = fundamental_metrics(quarters, 50, cfg)
+    assert score(metrics, cfg).criteria[0].points == 8
+    cfg["growth"]["mode"] = "sequential_strict"
+    assert score(fundamental_metrics(quarters, 50, cfg), cfg).criteria[0].points == 0
+
+
+def test_missing_ebitda_is_a_knockout(cfg):
+    from ilovestock.plus_score import fundamental_metrics, knockouts
+
+    values = [{"total_debt": 300, "cash_and_short_term_investments": 100}]
+    rules = knockouts(fundamental_metrics(values, 50, cfg), cfg)
+    assert rules[0].code == "KO-01_MISSING_DATA"
+
+
+def test_reverse_dcf_inverts_discounted_cash_flows(cfg):
+    from ilovestock.plus_score import implied_growth
+
+    assert implied_growth(100 * (10 + 1.03 / 0.07), 100, cfg["scoring"]["reverse_dcf"]) == (
+        pytest.approx(0.10, abs=0.0001)
+    )
+
+
+def test_inclusive_growth_and_dilution_thresholds(cfg):
+    from ilovestock.plus_score import fundamental_metrics, knockouts, score
+
+    quarters = [{"revenue": 120, "shares_diluted_weighted": 110}] * 4
+    quarters += [{"revenue": 100, "shares_diluted_weighted": 100}] * 4
+    metrics = fundamental_metrics(quarters, 50, cfg)
+    assert knockouts(metrics, cfg)[-1].status == "PASS"
+    assert score(metrics, cfg).criteria[0].points == 8
+
+
+@pytest.mark.parametrize(
+    ("rule", "inputs", "points", "status"),
+    [
+        ("G-01", {"sales_growth": [0.20, 0.21, 0.19]}, 4, "PARTIAL"),
+        ("G-02", {"eps_growth": [0.21, 0.20, 0.12]}, 6, "PARTIAL"),
+        ("G-03", {"sales_acceleration": 0.04, "eps_acceleration": -0.02}, 3, "PARTIAL"),
+        ("G-04", {"rev_fy1": 0, "rev_fy2": 0.03}, 2, "PARTIAL"),
+        ("G-05", {"eps_beat": True, "revenue_beat": None}, 0, "MISSING_DATA"),
+        ("Q-01", {"roic": 0.10}, 3, "PARTIAL"),
+        ("Q-01", {"roe": 0.15, "nd_ebitda": 1.49}, 6, "PASS"),
+        ("Q-02", {"gross_margin_change": -0.01}, 5, "PASS"),
+        ("Q-03", {"operating_margin_change": 0}, 0, "FAIL"),
+        ("Q-04", {"cash_conversion": "NOT_APPLICABLE"}, 0, "NOT_APPLICABLE"),
+        ("Q-05", {"fcf": -100, "prior_fcf": -150}, 2, "PARTIAL"),
+        ("Q-06", {"dilution_yoy": 0.03}, 3, "PASS"),
+        ("Q-07", {"insider_ok": False}, 0, "FAIL"),
+        ("V-01", {"valuation_percentile": 0.80}, 6, "PASS"),
+        ("V-02", {"peg": 2.00}, 3, "PARTIAL"),
+        ("V-03", {"rule_of_40": 40}, 4, "PASS"),
+        ("V-04", {"implied_growth": 0.25}, 2, "PARTIAL"),
+        ("M-01", {"rs_12_1_pctile": 0.60}, 3, "PARTIAL"),
+        ("M-02", {"trend_template": False}, 0, "FAIL"),
+        ("M-03", {"near_high": True}, 4, "PASS"),
+        ("M-04", {"institutional_ok": None}, 0, "MISSING_DATA"),
+        ("M-05", {"sector_ok": True}, 2, "PASS"),
+    ],
+)
+def test_scorecard_thresholds_and_partial_credits(cfg, rule, inputs, points, status):
+    from ilovestock.plus_score import score
+
+    metrics = {"sales_growth": [0, 0, 0], "eps_growth": [0, 0, 0], **inputs}
+    criterion = next(r for r in score(metrics, cfg).criteria if r.id == rule)
+    assert (criterion.points, criterion.status) == (points, status)
+    if status in ("MISSING_DATA", "NOT_APPLICABLE"):
+        assert criterion.reason
+
+
+@pytest.mark.parametrize(
+    ("metric", "rates", "rule", "points", "status"),
+    [
+        ("eps_growth", ["NOT_APPLICABLE", None, None], "G-02", 0, "NOT_APPLICABLE"),
+        ("eps_growth", [0.19, None, None], "G-02", 0, "FAIL"),
+        ("eps_growth", [0.23, 0.19, None], "G-02", 3, "PARTIAL"),
+        ("sales_growth", [0.19, None, 0.23], "G-01", 0, "FAIL"),
+        ("sales_growth", [0.23, None, 0.23], "G-01", 0, "MISSING_DATA"),
+    ],
+)
+def test_growth_uses_known_outcome_before_excluding_missing_points(
+    cfg, metric, rates, rule, points, status
+):
+    from ilovestock.plus_score import score
+
+    metrics = {"sales_growth": [0, 0, 0], "eps_growth": [0, 0, 0], metric: rates}
+    criterion = next(r for r in score(metrics, cfg).criteria if r.id == rule)
+    assert (criterion.points, criterion.status) == (points, status)
+    assert criterion.values["yoy_k1"] == rates[1]
+
+
+def test_invalid_eps_base_is_known_even_when_current_eps_is_missing(cfg):
+    from ilovestock.plus_score import fundamental_metrics, score
+
+    metrics = fundamental_metrics([{}, {}, {}, {}, {"eps_diluted": 0.01}], 50, cfg)
+    criterion = next(r for r in score(metrics, cfg).criteria if r.id == "G-02")
+    assert criterion.status == "NOT_APPLICABLE"

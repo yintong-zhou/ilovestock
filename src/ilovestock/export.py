@@ -9,6 +9,7 @@ from pathlib import Path
 
 from ilovestock.config import Config
 from ilovestock.models import DISCLAIMER, TickerAnalysis
+from ilovestock.plus import PlusRun
 from ilovestock.report import plan_lines
 
 FORMATS = {"md": "report.md", "csv": "results.csv", "json": "results.json"}
@@ -59,6 +60,8 @@ def to_csv(results: list[TickerAnalysis], now: datetime) -> str:
     buf.write(f"# sources: {' | '.join(SOURCES)}\n")
     w = csv.writer(buf, lineterminator="\n")
     plan_cols = ["entry", "stop", "target", "shares", "binding", "position_value", "effective_risk"]
+    if any(r.plan and r.plan.setup_date for r in results):
+        plan_cols.append("setup_date")
     w.writerow(
         ["ticker", "verdict", "data_date", *plan_cols, "plan_discarded", "reasons"]
         + [f"{name} {part}" for name in criteria for part in ("status", "value")]
@@ -138,10 +141,17 @@ def to_markdown(results: list[TickerAnalysis], cfg: Config, now: datetime) -> st
 
 
 def write_reports(
-    results: list[TickerAnalysis], formats: list[str], out_dir: Path, cfg: Config, now: datetime
+    results: list[TickerAnalysis],
+    formats: list[str],
+    out_dir: Path,
+    cfg: Config,
+    now: datetime,
+    *,
+    profile: str = "current",
 ) -> list[Path]:
-    """Write reports/YYYY-MM-DD_HHMM/{report.md,results.csv,results.json}; return the paths."""
-    run_dir = out_dir / f"{now:%Y-%m-%d_%H%M}"
+    """Write the selected formats and return their paths."""
+    suffix = "" if profile == "current" else f"-{profile}"
+    run_dir = out_dir / f"{now:%Y-%m-%d_%H%M}{suffix}"
     run_dir.mkdir(parents=True, exist_ok=True)
     render = {
         "md": lambda: to_markdown(results, cfg, now),
@@ -151,6 +161,90 @@ def write_reports(
     paths = []
     for fmt in formats:
         path = run_dir / FORMATS[fmt]
-        path.write_text(render[fmt](), encoding="utf-8")
+        rendered = render[fmt]()
+        if profile != "current":
+            if fmt == "json":
+                rendered = json.dumps({"profile": profile, **json.loads(rendered)}, indent=2)
+            else:
+                rendered = f"# Strategy: {profile}\n{rendered}"
+        path.write_text(rendered, encoding="utf-8")
         paths.append(path)
     return paths
+
+
+def write_plus_reports(
+    run: PlusRun, formats: list[str], out_dir: Path, now: datetime
+) -> list[Path]:
+    run_dir = out_dir / f"{now:%Y-%m-%d_%H%M}-improved"
+    run_dir.mkdir(parents=True, exist_ok=True)
+    headers = (
+        "Ticker",
+        "Tier",
+        "Score",
+        "Signal",
+        "Max entry USD",
+        "Stop USD",
+        "Shares",
+        "Risk EUR",
+        "Value EUR",
+        "Binding constraint",
+        "Reasons",
+    )
+    rows = []
+    for row in run.results:
+        card, plan = row.scorecard, row.sizing
+        reasons = [
+            r.code for r in [*row.universe, *row.knockouts] if r.status in ("FAIL", "MISSING_DATA")
+        ]
+        rows.append(
+            [
+                row.ticker,
+                card.tier if card else None,
+                card.score if card else None,
+                row.signal.kind if row.signal else None,
+                plan.max_entry if plan else None,
+                plan.stop if plan else None,
+                plan.shares if plan else None,
+                plan.risk_eur if plan else None,
+                plan.value_eur if plan else None,
+                plan.binding_constraint if plan else None,
+                row.error or ", ".join([*reasons, *row.entry_reasons]),
+            ]
+        )
+    notes = [
+        NOTICE,
+        f"3Q+ ({run.weights_version}), session {run.as_of}, regime {run.regime}",
+        "Sources: Yahoo Finance, Finviz, SEC EDGAR",
+    ]
+    for fmt in formats:
+        path = run_dir / FORMATS[fmt]
+        if fmt == "json":
+            text = json.dumps(
+                {
+                    "profile": "improved",
+                    "disclaimer": NOTICE,
+                    "sources": notes[-1],
+                    **dataclasses.asdict(run),
+                },
+                default=str,
+                allow_nan=False,
+                indent=2,
+            )
+        elif fmt == "csv":
+            buf = io.StringIO()
+            buf.writelines(f"# {note}\n" for note in notes)
+            writer = csv.writer(buf, lineterminator="\n")
+            writer.writerow(headers)
+            writer.writerows(rows)
+            text = buf.getvalue()
+        else:
+            lines = [
+                *notes,
+                "",
+                "| " + " | ".join(headers) + " |",
+                "| " + " | ".join(["---"] * len(headers)) + " |",
+            ]
+            lines += ["| " + " | ".join(_md(x) for x in row) + " |" for row in rows]
+            text = "\n".join(lines) + "\n"
+        path.write_text(text, encoding="utf-8")
+    return [run_dir / FORMATS[fmt] for fmt in formats]

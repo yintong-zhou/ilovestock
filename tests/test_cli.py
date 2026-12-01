@@ -115,6 +115,30 @@ def test_analyze_detail_shows_criteria(offline):
         assert text in result.output
 
 
+def test_baseline_profile_uses_yoy_and_its_own_run_archive(offline):
+    result = runner.invoke(cli.app, ["analyze", "HZO", "--profile", "baseline_course", "--detail"])
+    assert result.exit_code == 0, result.output
+    assert "3Q Course (YoY)" in result.output
+    assert "Sales growth YOY" in result.output
+    assert not (offline / "history.csv").exists()
+    assert len(list((offline / "strategy-runs").glob("*baseline_course*.json"))) == 1
+
+
+@pytest.mark.parametrize("args", [["analyze", "HZO"], ["screen"]])
+def test_cli_validates_only_selected_strategy_settings(offline, args):
+    (offline / "strategies.toml").write_text(
+        "[improved.technical]\nunknown = 3\n", encoding="utf-8"
+    )
+    if args[0] == "screen":
+        args = [*args, "--out", str(offline / "results.txt")]
+    for selected in ([], ["--profile", "current"], ["--profile", "baseline_course"]):
+        response = runner.invoke(cli.app, [*args, *selected])
+        assert response.exit_code == 0, response.output
+    improved = runner.invoke(cli.app, [*args, "--profile", "improved"])
+    assert improved.exit_code == 1
+    assert "Unknown strategy setting: improved.technical.unknown" in improved.output
+
+
 def test_analyze_rejects_risk_above_2(offline):
     result = runner.invoke(cli.app, ["analyze", "HZO", "--risk-pct", "2.5"])
     assert result.exit_code == 1 and "risk_pct" in result.output
@@ -249,6 +273,17 @@ def test_screen_saves_watchlist(offline, monkeypatch):
     assert f"ilovestock analyze --watchlist {out}" in result.output.replace("\n", "")
     assert "ROIC #2, margin #3 of 47" in result.output
     assert DISCLAIMER in result.output.replace("\n", " ")
+
+
+def test_current_scan_handoff_preserves_profile_under_another_default(offline, monkeypatch):
+    (offline / "strategies.toml").write_text('default_profile = "improved"\n', encoding="utf-8")
+    hit = ScreenHit("ABCD", "1,240M (small)", Quality(31.2, 18.1, 14.0, 4.1), 96.0, 2, 3)
+    monkeypatch.setattr(cli.screener, "screen", lambda *a, **k: ScreenResult(1, 1, [], [hit]))
+    result = runner.invoke(
+        cli.app, ["screen", "--profile", "current", "--out", str(offline / "watchlist.txt")]
+    )
+    assert result.exit_code == 0, result.output
+    assert "ilovestock analyze --profile current --watchlist" in result.output
 
 
 def test_screen_failure_is_logged(offline, monkeypatch, caplog):

@@ -7,6 +7,8 @@ from datetime import date
 import pandas as pd
 
 from ilovestock.config import Config
+from ilovestock.course import selection as course_selection
+from ilovestock.course import technical_and_plan
 from ilovestock.models import CriterionResult, Fundamentals, TickerAnalysis, Verdict
 from ilovestock.providers.base import BENCHMARK, MarketDataProvider
 from ilovestock.quality import quality
@@ -36,6 +38,8 @@ def analyze(
     cfg: Config,
     today: date,
     allow_missing: bool = False,
+    *,
+    course: dict | None = None,
 ) -> TickerAnalysis:
     try:
         daily = provider.history(ticker)
@@ -45,12 +49,16 @@ def analyze(
         return TickerAnalysis(ticker, Verdict.NO_BUY, [f"Data error: {e}"], error=str(e))
 
     try:
-        fund_results, earn = fundamental_checks(fund, daily, cfg, today)
-        next_source = fund.sources.get("next_earnings", "")
-        tech_results = technical(daily, bench_close) + [
-            post_earnings(fund.last_earnings, fund.last_earnings_amc, daily, next_source)
-        ]
-        plan = trade_plan(daily, cfg)
+        if course is None:
+            fund_results, earn = fundamental_checks(fund, daily, cfg, today)
+            next_source = fund.sources.get("next_earnings", "")
+            tech_results = technical(daily, bench_close) + [
+                post_earnings(fund.last_earnings, fund.last_earnings_amc, daily, next_source)
+            ]
+            plan = trade_plan(daily, cfg)
+        else:
+            fund_results, earn = course_selection(fund, daily, cfg, today, course)
+            tech_results, plan = technical_and_plan(daily, bench_close, cfg, course)
         v, reasons = verdict(fund_results, tech_results, earn, plan, allow_missing)
         q = quality(fund)
     except Exception as e:  # malformed data: this ticker fails, not the benchmark or the run
@@ -79,6 +87,8 @@ def analyze_many(
     today: date,
     allow_missing: bool = False,
     progress: Progress | None = None,
+    *,
+    course: dict | None = None,
 ) -> list[TickerAnalysis]:
     """Fetch the benchmark once, then analyze each ticker.
 
@@ -92,5 +102,5 @@ def analyze_many(
     for i, t in enumerate(tickers):
         if progress:
             progress(f"Analyzing {t} ({i + 1} of {n})", i, n)
-        results.append(analyze(t, provider, bench, cfg, today, allow_missing))
+        results.append(analyze(t, provider, bench, cfg, today, allow_missing, course=course))
     return results

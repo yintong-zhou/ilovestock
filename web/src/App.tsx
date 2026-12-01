@@ -11,21 +11,16 @@ import Screener from './pages/Screener'
 import Settings from './pages/Settings'
 import Watchlist from './pages/Watchlist'
 import PinScreen from './PinScreen'
-import Sidebar, { type Page } from './Sidebar'
-import type { AnalyzeOut, PinStatus, ScreenOut } from './types'
-
-const PAGES: Page[] = ['dashboard', 'portfolio', 'screener', 'analysis', 'history', 'watchlist', 'log', 'settings']
-
-/** '#history/HZO' -> ['history', 'HZO']: page plus an optional argument. */
-function routeFromHash(): [Page, string] {
-  const [p, arg = ''] = decodeURIComponent(window.location.hash.slice(1)).split('/')
-  return PAGES.includes(p as Page) ? [p as Page, arg] : ['dashboard', '']
-}
+import Sidebar from './Sidebar'
+import { parseHash } from './strategy'
+import type { AnalyzeOut, PinStatus, Profile, ScreenOut, Strategies } from './types'
 
 export default function App() {
   const [status, setStatus] = useState<PinStatus | null>(null)
   const [error, setError] = useState('')
-  const [[page, arg], setRoute] = useState(routeFromHash)
+  const [{ page, arg, profile }, setRoute] = useState(() => parseHash(window.location.hash))
+  const [strategies, setStrategies] = useState<Strategies | null>(null)
+  const [strategyError, setStrategyError] = useState('')
   // Latest analysis of this session: the Analysis page keeps it while you visit other pages.
   const [lastRun, setLastRun] = useState<AnalyzeOut | null>(null)
   const [lastScreen, setLastScreen] = useState<ScreenOut | null>(null)
@@ -43,7 +38,7 @@ export default function App() {
 
   useEffect(() => {
     const onHash = () => {
-      setRoute(routeFromHash())
+      setRoute(parseHash(window.location.hash))
       window.scrollTo(0, 0) // each page opens at its top
     }
     window.addEventListener('hashchange', onHash)
@@ -58,13 +53,32 @@ export default function App() {
     [refresh],
   )
 
+  const unlocked = status?.unlocked
+  useEffect(() => {
+    if (!unlocked) return
+    let active = true
+    api.strategies().then(
+      (settings) => {
+        if (!active) return
+        setStrategies(settings)
+        setStrategyError('')
+      },
+      (e: Error) => {
+        if (!active) return
+        setStrategyError(e.message)
+        onApiError(e)
+      },
+    )
+    return () => { active = false }
+  }, [unlocked, onApiError])
+
   const runScreen = useCallback(
-    async (max: number, includeLarge: boolean) => {
+    async (max: number, includeLarge: boolean, selected?: Profile) => {
       const session = locks.current
       setScreening(true)
       setScreenError('')
       try {
-        const out = await api.screen(max, includeLarge)
+        const out = await api.screen(max, includeLarge, selected)
         if (session === locks.current) setLastScreen(out)
       } catch (e) {
         if (session === locks.current) setScreenError((e as Error).message)
@@ -93,6 +107,8 @@ export default function App() {
     await api.lock()
     setLastRun(null) // locked means nothing stays on screen or in page memory
     setLastScreen(null)
+    setStrategies(null)
+    setStrategyError('')
     setScreenError('')
     locks.current += 1
     setScreening(false)
@@ -104,14 +120,17 @@ export default function App() {
       <Sidebar page={page} onLock={lock} />
       <main className="px-4 py-8 md:ml-60 md:px-10 md:py-10">
         <div className="max-w-[1200px]">
+        {strategyError && (page === 'analysis' || page === 'screener') && (
+          <Message kind="error">Could not load strategy settings. {strategyError}</Message>
+        )}
         {page === 'dashboard' && <Dashboard onApiError={onApiError} />}
         {page === 'portfolio' && <Portfolio />}
         {page === 'screener' && (
-          <Screener result={lastScreen} busy={screening} error={screenError} onSearch={runScreen} />
+          <Screener result={lastScreen} busy={screening} error={screenError} onSearch={runScreen} strategies={strategies} />
         )}
         {page === 'analysis' && (
-          // keyed on the route: a new '#analysis/A,B' refills the form instead of keeping the old one
-          <Analysis key={arg} initialTickers={arg} run={lastRun} onRun={setLastRun} onApiError={onApiError} />
+          <Analysis key={`${arg}/${profile ?? ''}`} initialTickers={arg} initialProfile={profile}
+            strategies={strategies} run={lastRun} onRun={setLastRun} onApiError={onApiError} />
         )}
         {page === 'history' && <History ticker={arg} onApiError={onApiError} />}
         {page === 'watchlist' && <Watchlist onApiError={onApiError} />}

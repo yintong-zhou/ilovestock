@@ -130,6 +130,52 @@ def test_config_read_and_update(client, tmp_path):
     assert client.put("/api/config", json={"nope": 1}).status_code == 422
 
 
+def test_strategy_profile_is_validated_and_baseline_uses_yoy(client):
+    unlocked(client)
+    url = "/api/analyze"
+    assert client.post(url, json={"tickers": ["HZO"], "profile": "invalid"}).status_code == 422
+    response = client.post(url, json={"tickers": ["HZO"], "profile": "baseline_course"})
+    assert response.status_code == 200
+    result = response.json()
+    assert result["profile"] == "baseline_course"
+    assert result["results"][0]["fundamental"][0]["name"] == "Sales growth YOY"
+
+
+@pytest.mark.parametrize(("route", "body"), [("analyze", {"tickers": ["HZO"]}), ("screen", {})])
+@pytest.mark.parametrize("default_profile", ["current", "improved"])
+def test_invalid_improved_settings_only_block_improved_runs(
+    client,
+    tmp_path,
+    monkeypatch,
+    route,
+    body,
+    default_profile,
+):
+    unlocked(client)
+    monkeypatch.setattr(finviz, "screener_rows", lambda url: [("HZO", 1e9)])
+    monkeypatch.delenv("ILOVESTOCK_SEC_USER_AGENT", raising=False)
+    (tmp_path / "strategies.toml").write_text(
+        f'default_profile = "{default_profile}"\n'
+        'sec_user_agent = "iLoveStock test@example.test"\n'
+        "[improved.risk]\nrisk_per_trade = 0.20\n",
+        encoding="utf-8",
+    )
+    catalog = client.get("/api/strategies")
+    assert catalog.status_code == 200
+    assert catalog.json()["default_profile"] == default_profile
+    assert catalog.json()["edgar_configured"] is True
+    assert set(catalog.json()["profiles"]) == {"current", "baseline_course", "improved"}
+    for selected in ("current", "baseline_course"):
+        response = client.post(f"/api/{route}", json={**body, "profile": selected})
+        assert response.status_code == 200, response.json()
+        assert response.json()["profile"] == selected
+    default_response = client.post(f"/api/{route}", json=body)
+    assert default_response.status_code == (200 if default_profile == "current" else 422)
+    improved = client.post(f"/api/{route}", json={**body, "profile": "improved"})
+    assert improved.status_code == 422
+    assert "Risk per trade" in improved.json()["detail"]
+
+
 def test_config_save_never_leaves_half_a_file(client, tmp_path, monkeypatch):
     unlocked(client)
     client.put("/api/config", json={"capital": 15000})
