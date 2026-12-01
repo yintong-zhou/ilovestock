@@ -1,7 +1,7 @@
 import { MotionConfig, motion, useReducedMotion } from 'motion/react'
 import { useState, type ReactNode } from 'react'
 
-import { RANKING, REPO } from './data'
+import { RANKING, REPO, STRATEGIES } from './data'
 import TradePlan from './TradePlan'
 import Verdict from './Verdict'
 
@@ -18,7 +18,7 @@ function Header() {
       </a>
       <nav aria-label="Sections" className="hidden gap-6 text-sm font-semibold text-muted md:flex">
         {[
-          ['#method', 'How it decides'],
+          ['#method', 'Strategies'],
           ['#plan', 'Trade plan'],
           ['#screener', 'Screener'],
           ['#limits', 'Limits'],
@@ -45,22 +45,21 @@ function Hero() {
         transition={{ duration: 0.5, ease: 'easeOut' }}
       >
         <h1 className="text-3xl leading-tight text-navy sm:text-4xl lg:text-[2.75rem]">
-          Every rule passes, or it is a NO-BUY.
+          Three strategies for screening US stocks
         </h1>
         <p className="mt-6 max-w-[62ch] text-lg">
-          iLoveStock checks a US stock against fixed fundamental and technical rules, then returns a BUY or NO-BUY
-          verdict with a trade plan. It lists every criterion that failed and every one it had no data for.
+          Choose a strategy in Analysis or Screener. Try the 3Q+ example to see how a stock earns its score,
+          how market conditions affect entries, and what needs to happen at the next open.
         </p>
         <p className="mt-4 max-w-[62ch] text-muted">
-          An educational screening tool, not financial advice. A BUY means the rules passed on the data available, not
-          that you should buy.
+          An educational screening tool, not financial advice.
         </p>
         <div className="mt-10 flex flex-wrap gap-4">
           <a href="#install" className={`${btn} bg-navy text-mist hover:bg-teal`}>
             Install it
           </a>
           <a href="#method" className={`${btn} border border-navy text-navy hover:bg-navy hover:text-mist`}>
-            See how the verdict works
+            Compare strategies
           </a>
         </div>
       </motion.div>
@@ -103,32 +102,26 @@ function Column({ title, question, rows }: { title: string; question: string; ro
   )
 }
 
-const STATUSES = [
-  ['PASS', 'bg-green-ink', 'The value is on the right side of the threshold.'],
-  ['FAIL', 'bg-[#b3392d]', 'The value is on the wrong side. It is listed as a reason for NO-BUY.'],
-  ['N/D', 'bg-[#8a6a14]', 'No data. It counts as a failure, never as a pass.'],
-]
-
 function Method() {
   return (
     <section id="method" className="bg-white py-16">
       <div className={wrap}>
-        <h2 className={`${h2} max-w-[24ch] text-navy`}>Two questions, asked in this order</h2>
+        <h2 className={`${h2} max-w-[24ch] text-navy`}>Choose a strategy</h2>
         <p className="mt-4 max-w-[62ch]">
-          Fundamentals say whether the company is worth owning. Technicals say whether now is a moment of possible
-          growth. These are the areas it looks at. The exact rules and values are in the code, not on this page.
+          Each profile combines company fundamentals with price action. The profiles differ in how they screen
+          companies and what they require before showing an entry.
         </p>
-        <div className="mt-10 grid gap-10 md:grid-cols-2 md:gap-16">
-          <Column title="Fundamentals" question="Is the company worth owning?" rows={FUNDAMENTALS} />
-          <Column title="Technicals" question="Is now a moment of possible growth?" rows={TECHNICALS} />
-        </div>
-        <div className="mt-16 grid gap-6 border-t border-rule pt-10 md:grid-cols-3">
-          {STATUSES.map(([s, tone, text]) => (
-            <p key={s} className="flex items-start gap-4">
-              <span className={`mt-0.5 rounded-sm px-2 text-sm font-semibold text-white ${tone}`}>{s}</span>
-              <span className="max-w-[40ch]">{text}</span>
-            </p>
+        <div className="mt-10 grid gap-6 md:grid-cols-3">
+          {STRATEGIES.map(({ name, description }) => (
+            <div className="border-t border-rule pt-4" key={name}>
+              <h3 className="text-xl text-navy">{name}</h3>
+              <p className="mt-2 max-w-[44ch] text-muted">{description}</p>
+            </div>
           ))}
+        </div>
+        <div className="mt-10 grid gap-10 md:grid-cols-2 md:gap-16">
+          <Column title="Company fundamentals" question="Examples of what the profiles check" rows={FUNDAMENTALS} />
+          <Column title="Price and volume" question="Examples of technical checks" rows={TECHNICALS} />
         </div>
       </div>
     </section>
@@ -139,15 +132,15 @@ function Plan() {
   return (
     <section id="plan" className={`${wrap} grid items-center gap-10 py-16 lg:grid-cols-[1fr_1.2fr]`}>
       <div>
-        <h2 className={`${h2} max-w-[24ch] text-navy`}>A BUY comes with the numbers to act on it</h2>
+        <h2 className={`${h2} max-w-[24ch] text-navy`}>From setup to position size</h2>
         <p className="mt-4 max-w-[62ch]">
-          The trade plan gives an entry, a stop, a take profit and how many shares fit your capital.
+          The 3Q profiles show a reference entry, stop, target and share count. With 3Q+, an entry candidate comes
+          with a price limit for the next open, a stop and an indicative size based on your capital in EUR.
         </p>
         <ul className="mt-6 max-w-[62ch] space-y-2">
           {[
-            'Risk per trade is capped, and a riskier setting is rejected.',
-            'A trade whose reward does not clearly beat its risk is discarded.',
-            'No single stock can take over the portfolio.',
+            'Position size depends on the distance to the stop and the capital you set.',
+            '3Q+ also caps size for liquidity and potential gaps.',
           ].map((t) => (
             <li key={t} className="flex gap-2">
               <svg aria-hidden viewBox="0 0 20 20" className="mt-1.5 size-4 shrink-0 text-teal">
@@ -169,34 +162,33 @@ function Screener() {
     <section id="screener" className="bg-white py-16">
       <div className={`${wrap} grid items-start gap-10 lg:grid-cols-2`}>
         <div>
-          <h2 className={`${h2} max-w-[24ch] text-navy`}>Start from the companies, then check the chart</h2>
+          <h2 className={`${h2} max-w-[24ch] text-navy`}>Build a shortlist with the same strategy</h2>
           <p className="mt-4 max-w-[62ch]">
-            The screener starts from the fundamentals and checks every candidate with the same rules as the full analysis.
-            Only stocks where every criterion passes are listed, ready for the technical check.
+            3Q+ screens a sample of US-listed companies. See which stocks were excluded, how the others scored,
+            and which have an entry signal.
           </p>
           <p className="mt-4 max-w-[62ch]">
-            They are ranked by a quality score built from profitability and the trend of operating margin. Growth
-            alone says nothing about profit. The score is informational and never changes a verdict.
+            Open the shortlist in Analysis to see each stock’s criteria, setup and risk checks. The selected
+            strategy carries over.
           </p>
         </div>
-        <figure>
-          <table className="w-full text-left">
-            <caption className="sr-only">Illustrative quality ranking of five stocks that passed</caption>
+        <table className="w-full text-left">
+            <caption className="pb-2 text-left text-sm text-muted">Illustrative 3Q+ shortlist</caption>
             <thead className="border-b border-rule text-sm text-muted">
               <tr>
                 <th className="py-2 font-semibold">Stock</th>
-                <th className="py-2 font-semibold">ROIC</th>
-                <th className="py-2 font-semibold">Margin change</th>
-                <th className="py-2 font-semibold">Quality</th>
+                <th className="py-2 font-semibold">Tier</th>
+                <th className="py-2 font-semibold">Signal</th>
+                <th className="py-2 font-semibold">Score</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-rule">
               {RANKING.map((r, n) => (
                 <tr key={r.name}>
                   <th className="py-2 font-semibold">{r.name}</th>
-                  <td className="py-2">{r.roic}</td>
-                  <td className="py-2">{r.margin}</td>
-                  <td className="w-32 py-2 sm:w-40">
+                  <td className="py-2">{r.tier}</td>
+                  <td className="py-2">{r.signal}</td>
+                  <td className="w-16 py-2 sm:w-28">
                     <span className="flex items-center gap-2">
                       <span className="h-2 flex-1 rounded-sm bg-mist">
                         <motion.span
@@ -214,11 +206,7 @@ function Screener() {
                 </tr>
               ))}
             </tbody>
-          </table>
-          <figcaption className="mt-2 text-sm text-muted">
-            Illustrative values.
-          </figcaption>
-        </figure>
+        </table>
       </div>
     </section>
   )
@@ -281,7 +269,7 @@ function CopyBlock() {
     }
   }
   return (
-    <div className="relative rounded-md bg-ink text-mist">
+    <div className="relative min-w-0 rounded-md bg-ink text-mist">
       <pre className="overflow-x-auto p-4 pr-24 text-sm leading-relaxed">
         <code>{INSTALL}</code>
       </pre>
@@ -313,11 +301,14 @@ function Ways() {
           </div>
         ))}
       </div>
-      <div className="mt-10 grid items-start gap-6 lg:grid-cols-[1fr_1.2fr]">
-        <p className="max-w-[62ch]">
-          iLoveStock is open source and is not published on PyPI: install it from the repository. You need Python 3.11
-          or later and Node.js to build the web interface.
-        </p>
+      <div className="mt-10 grid grid-cols-1 items-start gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)]">
+        <div className="max-w-[62ch] space-y-3">
+          <p>Install iLoveStock from the repository. You need Python 3.11 or later and Node.js to build the web interface.</p>
+          <p>
+            For 3Q+, add a contact email to identify requests to SEC EDGAR.
+            {' '}<a className="font-semibold text-navy underline underline-offset-4" href={`${REPO}#choose-a-strategy`}>Read the strategy setup</a>.
+          </p>
+        </div>
         <CopyBlock />
       </div>
     </section>
@@ -327,20 +318,20 @@ function Ways() {
 const LIMITS = [
   [
     'Not financial advice',
-    'A BUY means every rule of the method passed on the data available. Always recheck entry and stop on the live price before trading.',
+    'Verdicts and candidates reflect the selected profile and the data available. Entry levels and share counts are indicative.',
   ],
   [
     'Data can be wrong, late or missing',
-    'Fundamentals come from Finviz by scraping and prices from Yahoo. Finviz quotes are delayed 15 to 20 minutes, and missing values show as N/D.',
+    'iLoveStock uses Finviz and Yahoo Finance. 3Q+ also uses dated quarterly filings from SEC EDGAR. Each result identifies missing data.',
   ],
   [
     'Scraping may break a site’s terms',
     'Scraping Finviz may violate its terms of service. Use iLoveStock only if you accept that.',
   ],
-  ['US stocks, USD only', 'NASDAQ, NYSE and AMEX. Prices quoted in another currency are rejected.'],
+  ['US stocks and currency', 'Share prices are in USD. 3Q+ reports position value and risk in EUR.'],
   [
-    'Built for smaller companies',
-    'The method targets smaller companies, so the biggest stocks will not get a BUY.',
+    'Screening and analysis',
+    'The app provides screening and analysis. You place and manage orders with your broker.',
   ],
   ['Open source, GPL-3.0', 'You can read every rule in the code.'],
 ]
@@ -349,8 +340,7 @@ function Limits() {
   return (
     <section id="limits" className="bg-ink py-16 text-mist">
       <div className={wrap}>
-        <h2 className={`${h2} max-w-[24ch] text-white`}>What it does not do</h2>
-        <p className="mt-4 max-w-[62ch] text-soft">Limits and risks get the same weight as the features above.</p>
+        <h2 className={`${h2} max-w-[24ch] text-white`}>Data and limits</h2>
         <dl className="mt-10 grid gap-x-16 gap-y-6 md:grid-cols-2">
           {LIMITS.map(([k, v]) => (
             <div key={k} className="border-t border-edge pt-4">

@@ -124,7 +124,7 @@ export default function TradePlan() {
         </motion.text>
       </svg>
       <figcaption className="mt-2 text-sm text-muted">
-        Illustrative weekly closes, not a real stock.
+        Illustrative 3Q trade plan.
       </figcaption>
     </figure>
   )
