@@ -1,5 +1,5 @@
 import { motion } from 'motion/react'
-import type { ReactNode } from 'react'
+import { type ReactNode, useEffect, useRef } from 'react'
 
 export type Page = 'dashboard' | 'portfolio' | 'screener' | 'analysis' | 'history' | 'watchlist' | 'logs' | 'settings'
 
@@ -35,12 +35,12 @@ function NavLink({ item, page, compact = false }: { item: NavItem; page: Page; c
     <a
       href={`#${item.page}`}
       aria-current={active ? 'page' : undefined}
-      className={`relative flex h-10 items-center gap-2 rounded-sm whitespace-nowrap transition-colors md:h-9 md:focus-visible:outline-offset-[-2px] ${
-        compact ? 'px-2 md:px-3' : 'px-3'
+      className={`relative flex h-11 items-center gap-2 rounded-sm whitespace-nowrap transition-colors focus-visible:outline-offset-[-2px] lg:h-9 ${
+        compact ? 'px-2 lg:px-3' : 'px-3'
       } ${active ? 'bg-surface-hover font-semibold text-text' : 'text-secondary hover:bg-panel hover:text-text'}`}
     >
       {active && <motion.span layoutId="active-navigation" aria-hidden="true"
-        className="pointer-events-none absolute inset-x-3 bottom-0 h-0.5 rounded-sm bg-teal-tint md:inset-y-2 md:left-0 md:h-auto md:w-0.5" />}
+        className="pointer-events-none absolute inset-x-3 bottom-0 h-0.5 rounded-sm bg-teal-tint lg:inset-y-2 lg:left-0 lg:h-auto lg:w-0.5" />}
       {item.icon}
       <span className={compact ? 'max-[359px]:sr-only' : undefined}>{item.label}</span>
     </a>
@@ -56,29 +56,50 @@ export function Wordmark() {
   )
 }
 
-/** Left column on desktop, top bar below 768px. */
+/** Left column on desktop, full-width top navigation on phones and tablets. */
 export default function Sidebar({ page, onLock }: { page: Page; onLock: () => void }) {
+  const links = useRef<HTMLUListElement>(null)
+
+  useEffect(() => {
+    const row = links.current
+    const active = row?.querySelector('[aria-current="page"]')
+    if (!row || !active) return
+
+    const revealActive = () => {
+      if (row.scrollWidth <= row.clientWidth) return
+      const { left, right } = active.getBoundingClientRect()
+      const visible = row.getBoundingClientRect()
+      if (left < visible.left + 12) row.scrollLeft += left - visible.left - 12
+      else if (right > visible.right - 12) row.scrollLeft += right - visible.right + 12
+    }
+
+    revealActive()
+    const resize = new ResizeObserver(revealActive)
+    resize.observe(row)
+    return () => resize.disconnect()
+  }, [page])
+
   return (
     <nav
       aria-label="Main"
-      className="grid grid-cols-[1fr_auto] items-center border-b border-line bg-well md:fixed md:inset-y-0 md:left-0 md:flex md:w-60 md:flex-col md:items-stretch md:border-r md:border-b-0"
+      className="grid grid-cols-[minmax(0,1fr)_auto] items-center border-b border-line bg-well lg:fixed lg:inset-y-0 lg:left-0 lg:flex lg:w-60 lg:flex-col lg:items-stretch lg:border-r lg:border-b-0"
     >
-      <div className="flex h-14 items-center px-4 md:h-20 md:shrink-0 md:px-6">
+      <div className="flex h-14 items-center px-4 lg:h-20 lg:shrink-0 lg:px-6">
         <Wordmark />
       </div>
-      <ul className="col-span-2 row-start-2 flex gap-1 overflow-x-auto px-4 py-2 md:flex-1 md:flex-col md:overflow-x-hidden md:overflow-y-auto">
+      <ul ref={links} className="col-span-2 row-start-2 flex min-w-0 gap-1 overflow-x-auto overscroll-x-contain px-4 py-1 lg:flex-1 lg:flex-col lg:overflow-x-hidden lg:overflow-y-auto lg:py-2">
         {NAV.map((item) => <li key={item.page}><NavLink item={item} page={page} /></li>)}
       </ul>
-      <div className="col-start-2 row-start-1 flex items-center gap-1 px-2 md:shrink-0 md:flex-col md:items-stretch md:border-t md:border-line md:p-4">
+      <div className="col-start-2 row-start-1 flex items-center gap-1 px-2 lg:shrink-0 lg:flex-col lg:items-stretch lg:border-t lg:border-line lg:p-4">
         <NavLink item={SETTINGS} page={page} compact />
         <button
           onClick={onLock}
-          className="flex h-10 items-center gap-2 rounded-sm px-2 text-secondary transition-colors hover:bg-panel hover:text-text md:h-9 md:px-3"
+          className="flex h-11 items-center gap-2 rounded-sm px-2 text-secondary transition-colors hover:bg-panel hover:text-text lg:h-9 lg:px-3"
         >
           <Icon><rect x="5" y="11" width="14" height="10" rx="2" /><path d="M8 11V7a4 4 0 0 1 8 0v4" /></Icon>
-          Lock
+          <span className="max-[359px]:sr-only">Lock</span>
         </button>
-        <p className="mt-2 hidden px-3 text-sm leading-snug text-muted md:block">
+        <p className="mt-2 hidden px-3 text-sm leading-snug text-muted lg:block">
           Educational screening tool, not financial advice.
         </p>
       </div>

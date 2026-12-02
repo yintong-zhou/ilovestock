@@ -47,6 +47,175 @@
   }
 }
 
+@layer components {
+  .form-field {
+    @apply grid min-w-0 content-start gap-y-2;
+  }
+
+  .form-grid {
+    @apply grid gap-x-4 gap-y-2;
+  }
+
+  @container panel (width >= 28rem) {
+    .strategy-fields {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+  }
+
+  @container panel (width >= 40rem) {
+    .strategy-fields {
+      grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.05fr) minmax(0, 1.2fr);
+    }
+  }
+
+  .form-grid > :is(.form-field, .form-action) {
+    display: grid;
+    grid-row: span 3;
+    grid-template-rows: subgrid;
+  }
+
+  .form-grid > .form-action > button {
+    grid-row: 2;
+    justify-self: start;
+  }
+
+  .form-control {
+    @apply block w-full min-w-0 rounded-sm border border-line bg-well px-3 text-text caret-teal-tint
+      placeholder:text-muted focus:border-teal-tint;
+    line-height: 1.25rem;
+  }
+
+  input.form-control,
+  .dropdown-trigger {
+    @apply h-10;
+  }
+
+  input.form-control[type="number"] {
+    appearance: textfield;
+  }
+
+  input.form-control[type="number"]::-webkit-inner-spin-button,
+  input.form-control[type="number"]::-webkit-outer-spin-button {
+    appearance: none;
+    margin: 0;
+  }
+
+  textarea.form-control {
+    @apply resize-y py-2.5;
+  }
+
+  .dropdown-trigger {
+    @apply flex cursor-pointer items-center justify-between gap-3 text-left transition-colors
+      hover:border-muted disabled:cursor-not-allowed disabled:opacity-60;
+  }
+
+  .dropdown-trigger[aria-expanded="true"] {
+    @apply border-teal-tint bg-surface-hover;
+  }
+
+  .dropdown-compact {
+    @apply h-9 min-w-16 w-auto text-sm;
+  }
+
+  .dropdown-chevron {
+    @apply mr-0.5 size-2 shrink-0 -translate-y-0.5 rotate-45 border-r border-b border-muted;
+  }
+
+  .dropdown-trigger[aria-expanded="true"] > .dropdown-chevron {
+    @apply translate-y-0.5 rotate-225 border-teal-tint;
+  }
+
+  .dropdown-list {
+    @apply fixed inset-auto m-0 overflow-y-auto overscroll-contain rounded-md border border-line
+      bg-panel p-1 text-text shadow-xl;
+  }
+
+  .dropdown-option {
+    @apply flex min-h-9 cursor-pointer items-center justify-between gap-2 rounded-sm px-2.5 py-2
+      text-sm leading-5 break-words hover:bg-surface-hover;
+  }
+
+  .dropdown-option[aria-selected="true"] {
+    @apply font-semibold text-teal-tint;
+  }
+
+  .dropdown-option[data-active="true"] {
+    @apply bg-surface-hover ring-1 ring-line ring-inset;
+  }
+
+  .dropdown-check {
+    @apply mr-0.5 h-2.5 w-1.5 shrink-0 rotate-45 border-r border-b border-teal-tint;
+  }
+
+  .table-viewport {
+    container: table-viewport / inline-size;
+    @apply min-w-0 overflow-x-auto overscroll-x-contain rounded-sm;
+  }
+
+  .column-caption {
+    display: none;
+  }
+
+  @container panel (width < 26rem) {
+    .log-filters > :first-child,
+    .log-filters > .form-action {
+      grid-column: 1 / -1;
+    }
+  }
+
+  @media (pointer: coarse) {
+    input.form-control,
+    .dropdown-trigger,
+    .dropdown-option,
+    .form-action > button,
+    .touch-action {
+      min-height: 2.75rem;
+    }
+  }
+}
+
+@container table-viewport (width < 44rem) {
+  .reflow-table, .reflow-table > tbody {
+    display: block;
+  }
+
+  .reflow-table > thead {
+    @apply sr-only;
+  }
+
+  .reflow-table > colgroup {
+    display: none;
+  }
+
+  .reflow-table > tbody > tr {
+    @apply grid grid-cols-2 gap-x-3 gap-y-2 py-3;
+  }
+
+  .reflow-table > tbody > tr > :is(td, th) {
+    @apply min-w-0 p-0 text-left wrap-anywhere;
+    white-space: normal;
+  }
+
+  .reflow-table > tbody > tr > [data-full] {
+    grid-column: 1 / -1;
+  }
+
+  .reflow-table > tbody > .reflow-detail {
+    @apply pt-0;
+  }
+
+  .reflow-table .column-caption {
+    @apply block text-sm leading-snug font-normal text-muted;
+  }
+
+  .criteria-table > tbody > tr > :nth-child(4) {
+    grid-row: 1;
+    grid-column: 2;
+    text-align: end;
+  }
+
+}
+
 .criteria-chart {
   container: criteria-chart / inline-size;
 }

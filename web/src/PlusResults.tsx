@@ -2,7 +2,7 @@ import { motion, useReducedMotion } from 'motion/react'
 import { useState } from 'react'
 
 import { computeSparklineDomain, computeSparklinePoints } from './charts/bklitSparkline'
-import { Message, Panel, WatchButton } from './components'
+import { ColumnCaption, Message, Panel, TableViewport, WatchButton } from './components'
 import { fmt, pct } from './format'
 import type { PlusResult, PlusRun, Scorecard } from './types'
 
@@ -73,7 +73,7 @@ function SetupChart({ result }: { result: PlusResult }) {
 
   return (
     <figure>
-      <div className="grid h-40 grid-cols-[minmax(0,1fr)_auto] rounded-sm border border-line bg-well" role="img"
+      <div className="grid h-36 grid-cols-[minmax(0,1fr)_auto] rounded-sm border border-line bg-well @min-[28rem]/panel:h-40" role="img"
         aria-label={`${ticker} daily closing prices in US dollars. The caption lists the plotted dates and levels.`}>
         <svg viewBox={`0 0 ${width} ${height}`} preserveAspectRatio="none" className="block size-full" aria-hidden="true">
           {hasBase && (
@@ -123,26 +123,26 @@ function ScoreDetails({ card }: { card: Scorecard }) {
           <dd className="font-semibold">{card.missing_points} pts</dd>
         </div>
       </dl>
-      <div>
-        <table className="w-full table-fixed text-left text-sm sm:table-auto">
-          <thead className="border-b border-line text-muted">
-            <tr>
-              <th scope="col" className="w-[30%] py-2 pr-1 font-normal sm:w-auto sm:pr-3">Criterion</th>
-              <th scope="col" className="w-[18%] py-2 pr-1 font-normal sm:w-auto sm:pr-3">Status</th>
-              <th scope="col" className="w-[14%] py-2 text-right font-normal sm:w-auto sm:pr-3">Points</th>
-              <th scope="col" className="py-2 pl-2 font-normal sm:pl-4">Values</th>
+      <TableViewport label="Scorecard criteria">
+        <table role="table" className="reflow-table w-full text-left text-sm">
+          <thead role="rowgroup" className="border-b border-line text-muted">
+            <tr role="row">
+              <th role="columnheader" scope="col" className="py-2 pr-3 font-normal">Criterion</th>
+              <th role="columnheader" scope="col" className="py-2 pr-3 font-normal">Status</th>
+              <th role="columnheader" scope="col" className="py-2 pr-3 text-right font-normal">Points</th>
+              <th role="columnheader" scope="col" className="py-2 pl-4 font-normal">Values</th>
             </tr>
           </thead>
-          <tbody>
+          <tbody role="rowgroup">
             {card.criteria.map((criterion) => (
-              <tr key={criterion.id} className="border-b border-line last:border-0">
-                <th scope="row" className="py-2 pr-1 align-top font-semibold sm:pr-3">
+              <tr key={criterion.id} role="row" className="border-b border-line last:border-0">
+                <th role="rowheader" scope="row" data-full className="py-2 pr-3 align-top font-semibold">
                   {ruleNames[criterion.id] ?? criterion.id}{' '}
                   <span className="font-normal whitespace-nowrap text-muted">{criterion.id}</span>
                 </th>
-                <td className={`py-2 pr-1 align-top break-words sm:pr-3 ${statusColor(criterion.status)}`}>{label(criterion.status)}</td>
-                <td className="py-2 text-right align-top sm:pr-3">{criterion.points}/{criterion.max}</td>
-                <td className="py-2 pl-2 align-top break-words text-muted sm:pl-4">
+                <td role="cell" className={`py-2 pr-3 align-top wrap-anywhere ${statusColor(criterion.status)}`}>{label(criterion.status)}</td>
+                <td role="cell" className="py-2 pr-3 text-right align-top"><ColumnCaption>Points</ColumnCaption>{criterion.points}/{criterion.max}</td>
+                <td role="cell" data-full className="py-2 pl-4 align-top wrap-anywhere text-muted">
                   {Object.entries(criterion.values).map(([key, value]) => (
                     <div key={key}>{label(key)} {metric(value)}</div>
                   ))}
@@ -152,7 +152,7 @@ function ScoreDetails({ card }: { card: Scorecard }) {
             ))}
           </tbody>
         </table>
-      </div>
+      </TableViewport>
     </>
   )
 }
@@ -226,7 +226,7 @@ function ResultDetail({ result, onApiError }: { result: PlusResult; onApiError?:
           {!openPassed && (
             <p className="mb-2 text-sm text-muted">Opening price pending. Size is indicative at the reference price.</p>
           )}
-          <dl className="grid gap-x-5 gap-y-2 sm:grid-cols-3">
+          <dl className="grid grid-cols-2 gap-x-4 gap-y-2 @min-[32rem]/panel:grid-cols-3">
             {[
               ['Reference entry (USD)', fmt(sizing.entry)],
               ['Max entry at open (USD)', fmt(sizing.max_entry)],
@@ -256,46 +256,53 @@ function ResultDetail({ result, onApiError }: { result: PlusResult; onApiError?:
 function ResultList({ results, onApiError }: { results: PlusResult[]; onApiError?: (error: unknown) => void }) {
   const [open, setOpen] = useState<string | null>(null)
   return (
-    <div>
-      <table className="w-full table-fixed text-left text-sm sm:table-auto sm:text-base">
-        <thead className="border-b border-line text-sm text-muted">
-          <tr>
-            <th scope="col" className="w-[22%] py-2 pr-2 font-normal sm:w-auto sm:pr-4">Ticker</th>
-            <th scope="col" className="w-[22%] py-2 pr-2 font-normal sm:w-auto sm:pr-4">Tier</th>
-            <th scope="col" className="w-[15%] py-2 pr-2 text-right font-normal sm:w-auto sm:pr-4">Score</th>
-            <th scope="col" className="w-[20%] py-2 pr-2 text-right font-normal sm:w-auto sm:pr-4">RS percentile</th>
-            <th scope="col" className="py-2 font-normal">Signal</th>
+    <TableViewport label="iGrowth+ results">
+      <table role="table" className="reflow-table w-full text-left">
+        <thead role="rowgroup" className="border-b border-line text-sm text-muted">
+          <tr role="row">
+            <th role="columnheader" scope="col" className="py-2 pr-4 font-normal">Ticker</th>
+            <th role="columnheader" scope="col" className="py-2 pr-4 font-normal">Tier</th>
+            <th role="columnheader" scope="col" className="py-2 pr-4 text-right font-normal">Score</th>
+            <th role="columnheader" scope="col" className="py-2 pr-4 text-right font-normal">RS percentile</th>
+            <th role="columnheader" scope="col" className="py-2 font-normal">Signal</th>
           </tr>
         </thead>
         {results.map((r) => {
           const expanded = open === r.ticker
           const tier = r.scorecard?.tier
           return (
-            <tbody key={r.ticker} className="border-b border-line last:border-0">
-              <tr>
-                <th scope="row" className="pr-2 sm:pr-4">
+            <tbody key={r.ticker} role="rowgroup" className="border-b border-line last:border-0">
+              <tr role="row">
+                <th role="rowheader" scope="row" className="pr-4">
                   <button type="button" className="min-h-11 rounded-sm text-left font-semibold text-teal-tint hover:underline"
                     aria-expanded={expanded} onClick={() => setOpen(expanded ? null : r.ticker)}>
                     <span aria-hidden="true" className="mr-1 inline-block w-2 sm:mr-2 sm:w-3">{expanded ? '−' : '+'}</span>
                     {r.ticker}
                   </button>
                 </th>
-                <td className={`py-2 pr-2 break-words sm:pr-4 ${tier ? statusColor(tier) : 'text-muted'}`}>
+                <td role="cell" className={`py-2 pr-4 wrap-anywhere ${tier ? statusColor(tier) : 'text-muted'}`}>
                   {tier ? label(tier) : r.error ? 'Data error' : 'Excluded'}
                 </td>
-                <td className="py-2 pr-2 text-right sm:pr-4">{fmt(r.scorecard?.score, 1)}</td>
-                <td className="py-2 pr-2 text-right sm:pr-4">{pct(r.rs_percentile === null ? null : r.rs_percentile * 100)}</td>
-                <td className="py-2 break-words">
+                <td role="cell" className="py-2 pr-4 text-right"><ColumnCaption>Score</ColumnCaption>{fmt(r.scorecard?.score, 1)}</td>
+                <td role="cell" className="py-2 pr-4 text-right">
+                  <ColumnCaption>RS percentile</ColumnCaption>{pct(r.rs_percentile === null ? null : r.rs_percentile * 100)}
+                </td>
+                <td role="cell" data-full className="py-2 wrap-anywhere">
+                  <ColumnCaption>Signal</ColumnCaption>
                   {r.signal ? label(r.signal.kind) : <span className="text-muted">None</span>}
                   {r.candidate && <span className="block text-sm text-pass">Candidate</span>}
                 </td>
               </tr>
-              {expanded && <tr><td colSpan={5} className="p-0"><ResultDetail result={r} onApiError={onApiError} /></td></tr>}
+              {expanded && (
+                <tr role="row" className="reflow-detail">
+                  <td role="cell" colSpan={5} data-full className="p-0"><ResultDetail result={r} onApiError={onApiError} /></td>
+                </tr>
+              )}
             </tbody>
           )
         })}
       </table>
-    </div>
+    </TableViewport>
   )
 }
 

@@ -91,7 +91,8 @@ def _improved(
 
     if not sec_user_agent:
         raise cfgmod.ConfigError(
-            f'To use iGrowth+, set sec_user_agent in {path} to "iLoveStock YOUR_EMAIL".'
+            "To use iGrowth+, add your SEC EDGAR contact email in Settings "
+            f'or set sec_user_agent in {path} to "iLoveStock YOUR_EMAIL".'
         )
     source = PlusSources(sec_user_agent, DEFAULT_CACHE_DIR / "3q-plus")
     return run_plus(source, parameters, progress=progress, tickers=tickers, max_results=max_results)
@@ -149,9 +150,10 @@ def analyze(
 ) -> None:
     """Analyze one or more tickers with the fundamental and technical rules."""
     try:
-        proxies.configure(cfgmod.load(config_file).proxies)  # every profile, before any fetch
+        base_config = cfgmod.load(config_file)
+        proxies.configure(base_config.proxies)  # every profile, before any fetch
         strategy_path = _strategy_path(config_file)
-        settings = load_strategies(strategy_path)
+        settings = load_strategies(strategy_path, sec_contact_email=base_config.sec_contact_email)
         selected, basis = settings.resolve(profile, growth_basis)
         parameters = settings.parameters(selected)
         if selected != Profile.CURRENT and (
@@ -264,9 +266,10 @@ def screen(
     """Find US-listed stocks that pass every fundamental rule, ranked by quality (ROIC and
     operating margin change). Only stocks with complete Finviz data are searched."""
     try:
-        proxies.configure(cfgmod.load(config_file).proxies)  # every profile, before any fetch
+        base_config = cfgmod.load(config_file)
+        proxies.configure(base_config.proxies)  # every profile, before any fetch
         strategy_path = _strategy_path(config_file)
-        settings = load_strategies(strategy_path)
+        settings = load_strategies(strategy_path, sec_contact_email=base_config.sec_contact_email)
         selected, basis = settings.resolve(profile, growth_basis)
         parameters = settings.parameters(selected)
         if include_large and selected != Profile.CURRENT:

@@ -3,6 +3,7 @@ import { type FormEvent, useState } from 'react'
 import { api } from '../api'
 import {
   Button,
+  ColumnCaption,
   CriteriaTable,
   Field,
   inputClass,
@@ -13,6 +14,7 @@ import {
   PlanDetails,
   RuleLegend,
   RuleMatrix,
+  TableViewport,
   VerdictBadge,
   WatchButton,
 } from '../components'
@@ -29,7 +31,7 @@ function fundamentalRules(r: TickerAnalysis) {
 
 function Detail({ r, onApiError }: { r: TickerAnalysis; onApiError: (e: unknown) => void }) {
   return (
-    <div className="border-t border-line bg-canvas/40 px-6 py-6">
+    <div className="border-t border-line bg-canvas/40 p-3 sm:p-5">
       <div className="mb-6 flex flex-wrap items-center gap-4">
         <h3 className="font-heading text-xl font-bold">{r.ticker}</h3>
         <VerdictBadge verdict={r.verdict} />
@@ -43,8 +45,8 @@ function Detail({ r, onApiError }: { r: TickerAnalysis; onApiError: (e: unknown)
       {r.error ? (
         <Message kind="error">Data error: {r.error}</Message>
       ) : (
-        <div className="grid gap-8 xl:grid-cols-[1fr_360px]">
-          <div className="flex min-w-0 flex-col gap-8">
+        <div className="grid gap-6 @min-[64rem]/panel:grid-cols-[minmax(0,1fr)_20rem]">
+          <div className="flex min-w-0 flex-col gap-6">
             {r.reasons.length > 0 && (
               <div>
                 <h3 className="mb-2 font-semibold text-muted">
@@ -118,7 +120,7 @@ export default function Analysis({
 
       <Panel>
         <form onSubmit={submit} className="flex flex-col gap-6">
-          <div className="grid gap-4 sm:grid-cols-2">
+          <div className="form-grid @min-[28rem]/panel:grid-cols-2">
             <Field label="Tickers" hint="Separate with spaces or commas">
               <input className={inputClass} placeholder="HZO NIO" value={tickers}
                 onChange={(e) => setTickers(e.target.value)} />
@@ -128,7 +130,7 @@ export default function Analysis({
                 onChange={(e) => setFinvizUrl(e.target.value)} />
             </Field>
           </div>
-          <div className="grid items-start gap-4 sm:grid-cols-2 xl:grid-cols-3">
+          <div className="form-grid strategy-fields">
             <StrategySelect profile={profile} onChange={setSelected} settings={strategies} busy={busy} />
             {profile === 'current' && (
               <MethodSelects methods={methods} busy={busy}
@@ -136,13 +138,13 @@ export default function Analysis({
             )}
           </div>
           {profile === 'current' && (
-            <label className="flex items-center gap-2 text-sm">
-              <input type="checkbox" className="size-4 accent-teal" checked={allowMissing}
+            <label className="flex items-start gap-2 text-sm leading-5">
+              <input type="checkbox" className="mt-0.5 size-4 shrink-0 accent-teal" checked={allowMissing}
                 onChange={(e) => setAllowMissing(e.target.checked)} />
               Missing fundamental data (N/D) does not block: verdict BUY* (incomplete data)
             </label>
           )}
-          <Button type="submit" className="self-start" disabled={busy || !defaultReady || (!tickers.trim() && !finvizUrl.trim())}>
+          <Button type="submit" className="touch-action self-start" disabled={busy || !defaultReady || (!tickers.trim() && !finvizUrl.trim())}>
             {busy ? 'Analyzing…' : 'Analyze'}
           </Button>
         </form>
@@ -154,12 +156,12 @@ export default function Analysis({
       {run?.improved && <PlusResults run={run.improved} onApiError={onApiError} />}
       {run && !run.improved && (
         <Panel title={`${profileLabels[run.profile ?? 'current']} · ${run.results.length} tickers analyzed`} aside={<RuleLegend />}>
-          <div className="-m-4 overflow-x-auto sm:-m-6">
-            <table className="w-full min-w-[720px] text-left">
-              <thead className="text-sm text-muted">
-                <tr className="border-b border-line">
+          <TableViewport label="Analysis results">
+            <table role="table" className="reflow-table w-full text-left">
+              <thead role="rowgroup" className="text-sm text-muted">
+                <tr role="row" className="border-b border-line">
                   {cols.map((h, i) => (
-                    <th key={h} className={`px-6 py-3 font-normal ${i >= 3 ? 'text-right' : ''}`}>
+                    <th key={h} role="columnheader" scope="col" className={`py-3 pr-4 font-normal last:pr-0 ${i >= 3 ? 'text-right' : ''}`}>
                       {h === 'Rules' ? (
                         <span title="Fundamental rules followed by technical rules">Rules</span>
                       ) : (
@@ -172,13 +174,13 @@ export default function Analysis({
               {run.results.map((r) => {
                 const isOpen = open === r.ticker
                 return (
-                  <tbody key={r.ticker} className="border-b border-line last:border-0">
-                    <tr onClick={rowClick(() => setOpen(isOpen ? null : r.ticker))}
+                  <tbody key={r.ticker} role="rowgroup" className="border-b border-line last:border-0">
+                    <tr role="row" onClick={rowClick(() => setOpen(isOpen ? null : r.ticker))}
                       className={`cursor-pointer ${isOpen ? 'bg-well' : 'hover:bg-well/60'}`}>
-                      <td className="px-6 py-3">
+                      <th role="rowheader" scope="row" className="py-3 pr-4">
                         <button
                           type="button"
-                          className="flex items-center gap-2 font-semibold text-teal-tint hover:text-text"
+                          className="touch-action flex items-center gap-2 font-semibold text-teal-tint hover:text-text"
                           onClick={() => setOpen(isOpen ? null : r.ticker)}
                           aria-expanded={isOpen}
                         >
@@ -188,18 +190,20 @@ export default function Analysis({
                           </svg>
                           {r.ticker}
                         </button>
-                      </td>
-                      <td className="px-6 py-3">
+                      </th>
+                      <td role="cell" className="py-3 pr-4">
                         <VerdictBadge verdict={r.verdict} />
                       </td>
-                      <td className="px-6 py-3">
+                      <td role="cell" data-full className="py-3 pr-4">
+                        <ColumnCaption>Rules</ColumnCaption>
                         {r.error ? (
                           <span className="text-sm text-fail">Data error</span>
                         ) : (
                           <RuleMatrix fundamental={fundamentalRules(r)} technical={r.technical} />
                         )}
                       </td>
-                      <td className="px-6 py-3 text-right">
+                      <td role="cell" className="py-3 pr-4 text-right">
+                        <ColumnCaption>Entry</ColumnCaption>
                         {fmt(r.plan?.entry)}
                         {r.plan?.setup_date && (
                           <time className="block text-sm whitespace-nowrap text-muted" dateTime={r.plan.setup_date}>
@@ -207,13 +211,13 @@ export default function Analysis({
                           </time>
                         )}
                       </td>
-                      <td className="px-6 py-3 text-right">{fmt(r.plan?.stop)}</td>
-                      <td className="px-6 py-3 text-right">{fmt(r.plan?.target)}</td>
-                      <td className="px-6 py-3 text-right">{r.plan?.shares ?? 'N/D'}</td>
+                      <td role="cell" className="py-3 pr-4 text-right"><ColumnCaption>Stop</ColumnCaption>{fmt(r.plan?.stop)}</td>
+                      <td role="cell" className="py-3 pr-4 text-right"><ColumnCaption>Target</ColumnCaption>{fmt(r.plan?.target)}</td>
+                      <td role="cell" className="py-3 text-right"><ColumnCaption>Shares</ColumnCaption>{r.plan?.shares ?? 'N/D'}</td>
                     </tr>
                     {isOpen && (
-                      <tr>
-                        <td colSpan={cols.length} className="p-0">
+                      <tr role="row" className="reflow-detail">
+                        <td role="cell" colSpan={cols.length} data-full className="p-0">
                           <Detail r={r} onApiError={onApiError} />
                         </td>
                       </tr>
@@ -222,7 +226,7 @@ export default function Analysis({
                 )
               })}
             </table>
-          </div>
+          </TableViewport>
         </Panel>
       )}
 

@@ -22,6 +22,7 @@ export default function App() {
   const [{ page, arg, profile, methods }, setRoute] = useState(() => parseHash(window.location.hash))
   const [strategies, setStrategies] = useState<Strategies | null>(null)
   const [strategyError, setStrategyError] = useState('')
+  const [settingsRevision, setSettingsRevision] = useState(0)
 
   const refresh = useCallback(() => {
     api.pinStatus().then((nextStatus) => {
@@ -69,11 +70,11 @@ export default function App() {
       },
     )
     return () => { active = false }
-  }, [unlocked, onApiError])
+  }, [unlocked, settingsRevision, onApiError])
 
   if (error) {
     return (
-      <main className="grid min-h-screen place-items-center p-4">
+      <main className="grid min-h-dvh place-items-center p-4">
         <section className="w-full max-w-md rounded-md border border-line bg-panel p-6 sm:p-8">
           <h1 className="font-heading text-2xl font-bold">Local server unavailable</h1>
           <p className="mt-3 text-muted">Run <code className="text-text">ilovestock serve</code> in a terminal, then try again.</p>
@@ -99,8 +100,8 @@ export default function App() {
   return (
     <>
       <Sidebar page={page} onLock={lock} />
-      <main className="px-4 py-6 sm:px-6 md:ml-60 lg:px-8 lg:py-8 2xl:px-12">
-        <div className="mx-auto max-w-[1440px]">
+      <main className="min-w-0 px-4 py-5 sm:px-6 sm:py-6 lg:ml-60 xl:px-8 xl:py-8 2xl:px-12">
+        <div className="@container/workspace mx-auto min-w-0 max-w-[1440px]">
         {strategyError && (page === 'analysis' || page === 'screener') && (
           <Message kind="error">Could not load strategy settings. {strategyError}</Message>
         )}
@@ -117,7 +118,9 @@ export default function App() {
         {page === 'history' && <History ticker={arg} onApiError={onApiError} />}
         {page === 'watchlist' && <Watchlist onApiError={onApiError} />}
         {page === 'logs' && <Logs onApiError={onApiError} />}
-        {page === 'settings' && <Settings onApiError={onApiError} />}
+        {page === 'settings' && (
+          <Settings onApiError={onApiError} onSaved={() => setSettingsRevision((revision) => revision + 1)} />
+        )}
         </div>
       </main>
     </>

@@ -1,5 +1,5 @@
 import { motion, useReducedMotion } from 'motion/react'
-import { type ButtonHTMLAttributes, type ReactNode, useEffect, useState } from 'react'
+import { type ButtonHTMLAttributes, cloneElement, type ReactElement, type ReactNode, useEffect, useId, useState } from 'react'
 
 import { api } from './api'
 import { fmt, progressLabels, qualityText } from './format'
@@ -8,11 +8,11 @@ import type { CriterionResult, Progress, Quality, Running, Status, TradePlan, Ve
 export function PageHeader({ title, aside, children }: { title: string; aside?: ReactNode; children?: ReactNode }) {
   return (
     <header className="mb-6 flex flex-wrap items-end justify-between gap-x-6 gap-y-2 border-b border-line pb-4 sm:mb-8 sm:pb-6">
-      <div>
+      <div className="min-w-0">
         <h1 className="font-heading text-2xl leading-tight font-bold tracking-tight sm:text-3xl">{title}</h1>
         {children && <p className="mt-2 max-w-[65ch] text-muted">{children}</p>}
       </div>
-      {aside && <div className="text-sm text-muted">{aside}</div>}
+      {aside && <div className="min-w-0 text-sm wrap-anywhere text-muted">{aside}</div>}
     </header>
   )
 }
@@ -22,13 +22,25 @@ export function Panel({ title, aside, children }: { title?: string; aside?: Reac
     <section className="mb-6 min-w-0 rounded-md border border-line bg-panel">
       {title && (
         <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-2 border-b border-line px-4 py-4 sm:px-6">
-          <h2 className="text-lg font-semibold">{title}</h2>
-          {aside && <div className="text-sm text-muted">{aside}</div>}
+          <h2 className="min-w-0 text-lg font-semibold wrap-anywhere">{title}</h2>
+          {aside && <div className="min-w-0 text-sm wrap-anywhere text-muted">{aside}</div>}
         </div>
       )}
-      <div className="p-4 sm:p-6">{children}</div>
+      <div className="@container/panel min-w-0 p-4 sm:p-6">{children}</div>
     </section>
   )
+}
+
+export function TableViewport({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div role="region" aria-label={label} tabIndex={0} className="table-viewport">
+      {children}
+    </div>
+  )
+}
+
+export function ColumnCaption({ children }: { children: ReactNode }) {
+  return <span aria-hidden="true" className="column-caption">{children}</span>
 }
 
 export function Button({
@@ -84,23 +96,29 @@ export function WatchButton({ ticker, onApiError }: { ticker: string; onApiError
   )
 }
 
-export function Field({ label, hint, children }: { label: string; hint?: string; children: ReactNode }) {
+export function Field({ label, hint, children }: {
+  label: string
+  hint?: string
+  children: ReactElement<{ id?: string; 'aria-describedby'?: string }>
+}) {
+  const fieldId = useId()
+  const id = children.props.id ?? fieldId
+  const descriptionId = hint ? `${fieldId}-hint` : undefined
   return (
-    <label className="flex flex-col gap-2">
-      <span className="text-sm font-semibold">{label}</span>
-      {children}
-      {hint && <span className="text-sm text-muted">{hint}</span>}
-    </label>
+    <div className="form-field">
+      <label htmlFor={id} className="text-sm leading-5 font-semibold">{label}</label>
+      {cloneElement(children, { id, 'aria-describedby': descriptionId ?? children.props['aria-describedby'] })}
+      {hint && <span id={descriptionId} className="text-sm leading-5 text-muted">{hint}</span>}
+    </div>
   )
 }
 
-export const inputClass =
-  'h-10 w-full rounded-sm border border-line bg-well px-3 text-text caret-teal-tint placeholder:text-muted focus:border-teal-tint'
+export const inputClass = 'form-control'
 
 export function Message({ kind, children }: { kind: 'error' | 'info'; children: ReactNode }) {
   const style = kind === 'error' ? 'border-fail/50 text-fail' : 'border-teal-tint/50 text-teal-tint'
   return (
-    <p role={kind === 'error' ? 'alert' : 'status'} className={`mt-4 rounded-sm border bg-well px-4 py-2 ${style}`}>
+    <p role={kind === 'error' ? 'alert' : 'status'} className={`mt-4 rounded-sm border bg-well px-4 py-2 wrap-anywhere ${style}`}>
       {children}
     </p>
   )
@@ -259,47 +277,45 @@ export function CriteriaTable({
   return (
     <div>
       <h3 className="mb-2 font-semibold text-muted">{title}</h3>
-      {/* fixed layout + shared column widths: the two criteria tables line up */}
-      <table className="w-full table-fixed text-left text-sm">
-        <colgroup>
-          <col className="w-[26%]" />
-          <col className="w-[22%]" />
-          <col className="w-[18%]" />
-          <col className="w-[10%]" />
-          <col />
-        </colgroup>
-        <thead className="text-muted">
-          <tr className="border-b border-line">
-            <th className="py-2 pr-4 font-normal">Criterion</th>
-            <th className="py-2 pr-4 text-right font-normal">Value</th>
-            <th className="py-2 pr-4 font-normal">Threshold</th>
-            <th className="py-2 pr-4 font-normal">Status</th>
-            <th className="py-2 font-normal">Note</th>
-          </tr>
-        </thead>
-        <tbody>
-          {items.map((c) => (
-            <tr key={c.name} className="border-b border-line/60 align-top last:border-0">
-              <td className="py-2 pr-4">{c.name}</td>
-              <td className="py-2 pr-4 text-right break-words">{c.value ?? 'N/D'}</td>
-              <td className="py-2 pr-4 text-muted">{c.threshold}</td>
-              <td className="py-2 pr-4">
-                <StatusText status={c.status} />
-              </td>
-              <td className="py-2 text-muted">{c.note}</td>
+      <TableViewport label={title}>
+        <table role="table" className="reflow-table criteria-table w-full table-fixed text-left text-sm">
+          <colgroup>
+            <col className="w-[26%]" />
+            <col className="w-[22%]" />
+            <col className="w-[18%]" />
+            <col className="w-[10%]" />
+            <col />
+          </colgroup>
+          <thead role="rowgroup" className="text-muted">
+            <tr role="row" className="border-b border-line">
+              {['Criterion', 'Value', 'Threshold', 'Status', 'Note'].map((label, index) => (
+                <th key={label} role="columnheader" scope="col"
+                  className={`py-2 font-normal not-last:pr-4 ${index === 1 ? 'text-right' : ''}`}>{label}</th>
+              ))}
             </tr>
-          ))}
-          {quality && (
-            <tr className="align-top">
-              <td className="py-2 pr-4">Quality</td>
-              <td className="py-2 pr-4 text-right break-words">{qualityText(quality)}</td>
-              <td className="py-2 pr-4 text-muted">—</td>
-              <td className="py-2 pr-4 font-semibold text-teal-tint">INFO</td>
-              <td className="py-2 text-muted">Informative, does not change the verdict</td>
-            </tr>
-          )}
-        </tbody>
-      </table>
+          </thead>
+          <tbody role="rowgroup">
+            {items.map((c) => (
+              <tr key={c.name} role="row" className="border-b border-line/60 align-top last:border-0">
+                <th role="rowheader" scope="row" className="py-2 pr-4 font-semibold">{c.name}</th>
+                <td role="cell" className="py-2 pr-4 text-right wrap-anywhere"><ColumnCaption>Value</ColumnCaption>{c.value ?? 'N/D'}</td>
+                <td role="cell" className="py-2 pr-4 text-muted"><ColumnCaption>Threshold</ColumnCaption>{c.threshold}</td>
+                <td role="cell" className="py-2 pr-4"><StatusText status={c.status} /></td>
+                <td role="cell" data-full className="py-2 text-muted">{c.note}</td>
+              </tr>
+            ))}
+            {quality && (
+              <tr role="row" className="align-top">
+                <th role="rowheader" scope="row" className="py-2 pr-4 font-semibold">Quality</th>
+                <td role="cell" className="py-2 pr-4 text-right wrap-anywhere"><ColumnCaption>Value</ColumnCaption>{qualityText(quality)}</td>
+                <td role="cell" className="py-2 pr-4 text-muted"><ColumnCaption>Threshold</ColumnCaption>—</td>
+                <td role="cell" className="py-2 pr-4 font-semibold text-teal-tint">INFO</td>
+                <td role="cell" data-full className="py-2 text-muted">Informative, does not change the verdict</td>
+              </tr>
+            )}
+          </tbody>
+        </table>
+      </TableViewport>
     </div>
   )
 }
@@ -314,14 +330,14 @@ export function PlanDetails({ plan }: { plan: TradePlan }) {
     ['Trailing stop 8w', fmt(plan.trailing_stop_8w)],
   ]
   return (
-    <div className="rounded-md border border-line bg-well p-6">
+    <div className="@container/plan min-w-0 rounded-md border border-line bg-well p-4 @min-[22rem]/workspace:p-5">
       <h3 className="mb-4 font-semibold text-muted">Trade plan</h3>
       {plan.setup_date && (
         <p className="mb-4 text-sm text-muted">
           Setup session <time dateTime={plan.setup_date}>{plan.setup_date}</time>
         </p>
       )}
-      <div className="mb-6 grid grid-cols-3 gap-4">
+      <div className="mb-5 grid grid-cols-3 gap-2 @min-[22rem]/plan:gap-4">
         {(
           [
             [plan.setup_date ? 'Ref. entry' : 'Entry', plan.entry, 'text-text'],
@@ -331,15 +347,15 @@ export function PlanDetails({ plan }: { plan: TradePlan }) {
         ).map(([k, v, color]) => (
           <div key={k}>
             <p className="text-sm text-muted">{k}</p>
-            <p className={`text-2xl font-semibold ${color}`}>{fmt(v)}</p>
+            <p className={`text-lg font-semibold wrap-anywhere @min-[22rem]/plan:text-2xl ${color}`}>{fmt(v)}</p>
           </div>
         ))}
       </div>
-      <dl className="grid grid-cols-[auto_1fr] gap-x-6 gap-y-2 text-sm">
+      <dl className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)] gap-x-4 gap-y-2 text-sm">
         {rows.map(([k, v]) => (
           <div key={k} className="contents">
             <dt className="text-muted">{k}</dt>
-            <dd className="text-right">{v}</dd>
+            <dd className="text-right wrap-anywhere">{v}</dd>
           </div>
         ))}
       </dl>

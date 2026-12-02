@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState } from 'react'
 
 import { api } from '../api'
-import { Button, Field, inputClass, Message, PageHeader, Panel } from '../components'
+import { Button, ColumnCaption, Field, inputClass, Message, PageHeader, Panel, TableViewport } from '../components'
+import { Dropdown } from '../Dropdown'
 import { download, rowClick } from '../format'
 import type { LogOut, LogRow } from '../types'
 
@@ -18,12 +19,12 @@ function LogTable({ rows, start, open, onToggle }: {
   onToggle: (index: number) => void
 }) {
   return (
-    <div className="overflow-x-auto">
-      <table className="w-full min-w-[600px] text-left text-sm">
-        <thead className="text-muted">
-          <tr className="border-b border-line">
+    <TableViewport label="Log entries">
+      <table role="table" className="reflow-table w-full text-left text-sm">
+        <thead role="rowgroup" className="text-muted">
+          <tr role="row" className="border-b border-line">
             {COLUMNS.map((column) => (
-              <th key={column} scope="col" className="py-2 pr-4 font-normal">{column}</th>
+              <th key={column} role="columnheader" scope="col" className="py-2 pr-4 font-normal">{column}</th>
             ))}
           </tr>
         </thead>
@@ -32,26 +33,28 @@ function LogTable({ rows, start, open, onToggle }: {
           const isOpen = open === index
           const toggle = () => onToggle(index)
           return (
-            <tbody key={index} className="border-b border-line/60 last:border-0">
-              <tr onClick={rowClick(toggle)} className={`cursor-pointer align-top ${isOpen ? 'bg-well' : 'hover:bg-well/60'}`}>
-                <td className="py-3 pr-4 whitespace-nowrap">
-                  <button type="button" className="flex items-center gap-2 text-teal-tint hover:text-text"
+            <tbody key={index} role="rowgroup" className="border-b border-line/60 last:border-0">
+              <tr role="row" onClick={rowClick(toggle)} className={`cursor-pointer align-top ${isOpen ? 'bg-well' : 'hover:bg-well/60'}`}>
+                <td role="cell" className="py-3 pr-4 whitespace-nowrap">
+                  <button type="button" className="flex items-center gap-2 text-left text-teal-tint hover:text-text"
                     onClick={toggle} aria-expanded={isOpen}>
                     <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"
-                      className={`transition-transform ${isOpen ? 'rotate-90' : ''}`}>
+                      className={`shrink-0 transition-transform ${isOpen ? 'rotate-90' : ''}`}>
                       <path d="M4 2l4 4-4 4" fill="none" stroke="currentColor" strokeWidth="1.5" />
                     </svg>
                     {row.time.replace('T', ' ')}
                   </button>
                 </td>
-                <td className={`py-3 pr-4 font-semibold ${LEVEL[row.level] ?? ''}`}>{row.level}</td>
-                <td className="py-3 pr-4 wrap-anywhere text-muted">{row.where.replace(/^ilovestock\./, '')}</td>
-                <td className="py-3 pr-4">{row.ticker}</td>
-                <td className="py-3 wrap-anywhere">{row.message}</td>
+                <td role="cell" className={`py-3 pr-4 font-semibold ${LEVEL[row.level] ?? ''}`}>{row.level}</td>
+                <td role="cell" className="py-3 pr-4 wrap-anywhere text-muted">
+                  <ColumnCaption>Source</ColumnCaption>{row.where.replace(/^ilovestock\./, '')}
+                </td>
+                <td role="cell" className="py-3 pr-4">{row.ticker && <><ColumnCaption>Ticker</ColumnCaption>{row.ticker}</>}</td>
+                <td role="cell" data-full className="py-3 wrap-anywhere">{row.message}</td>
               </tr>
               {isOpen && (
-                <tr>
-                  <td colSpan={COLUMNS.length} className="pb-4">
+                <tr role="row" className="reflow-detail">
+                  <td role="cell" colSpan={COLUMNS.length} data-full className="pb-4">
                     {row.details ? (
                       <pre className="rounded-sm bg-well p-4 text-xs leading-relaxed wrap-anywhere whitespace-pre-wrap text-muted">
                         {row.details}
@@ -66,7 +69,7 @@ function LogTable({ rows, start, open, onToggle }: {
           )
         })}
       </table>
-    </div>
+    </TableViewport>
   )
 }
 
@@ -131,29 +134,27 @@ export default function Logs({ onApiError }: { onApiError: (e: unknown) => void 
         <Panel>
           <div className="mb-4 flex flex-wrap items-center justify-between gap-4">
             <p className="min-w-0 text-sm break-all text-muted">File: {log.path}</p>
-            <Button type="button" variant="quiet" disabled={log.rows.length === 0} onClick={csv}>
+            <Button type="button" variant="quiet" className="touch-action" disabled={log.rows.length === 0} onClick={csv}>
               Download full CSV
             </Button>
           </div>
           {log.rows.length > 0 && (
-            <div role="search" aria-label="Filter logs" className="mb-4 grid items-end gap-4 border-y border-line py-4 sm:grid-cols-2 xl:grid-cols-[minmax(0,2fr)_1fr_1fr_auto]">
+            <div role="search" aria-label="Filter logs" className="form-grid log-filters mb-4 grid-cols-2 border-y border-line py-4 @min-[52rem]/panel:grid-cols-[minmax(0,2fr)_minmax(0,1fr)_minmax(0,1fr)_auto]">
               <Field label="Search logs">
                 <input type="search" className={inputClass} value={query} placeholder="Ticker, source or error message"
                   onChange={(e) => updateView({ query: e.target.value })} />
               </Field>
               <Field label="Level">
-                <select className={inputClass} value={level} onChange={(e) => updateView({ level: e.target.value })}>
-                  <option value="">All levels</option>
-                  {levels.map((value) => <option key={value}>{value}</option>)}
-                </select>
+                <Dropdown value={level} onChange={(level) => updateView({ level })}
+                  options={[{ value: '', label: 'All levels' }, ...levels.map((value) => ({ value, label: value }))]} />
               </Field>
               <Field label="Ticker">
-                <select className={inputClass} value={ticker} onChange={(e) => updateView({ ticker: e.target.value })}>
-                  <option value="">All tickers</option>
-                  {tickers.map((value) => <option key={value}>{value}</option>)}
-                </select>
+                <Dropdown value={ticker} onChange={(ticker) => updateView({ ticker })}
+                  options={[{ value: '', label: 'All tickers' }, ...tickers.map((value) => ({ value, label: value }))]} />
               </Field>
-              <Button type="button" variant="quiet" disabled={!hasFilters} onClick={clearFilters}>Clear filters</Button>
+              <div className="form-action">
+                <Button type="button" variant="quiet" disabled={!hasFilters} onClick={clearFilters}>Clear filters</Button>
+              </div>
             </div>
           )}
           {log.rows.length === 0 ? (
@@ -168,18 +169,17 @@ export default function Logs({ onApiError }: { onApiError: (e: unknown) => void 
                 <p role="status" className="mr-auto text-sm text-muted">
                   {start + 1}–{start + pageRows.length} of {shown.length}{hasFilters && ` matching · ${log.rows.length} total`}
                 </p>
-                <label className="flex items-center gap-2 text-sm text-muted">
-                  Rows per page
-                  <select className={`${inputClass} h-8 w-auto`} value={size}
-                    onChange={(e) => updateView({ size: Number(e.target.value) })}>
-                    {PAGE_SIZES.map((value) => <option key={value}>{value}</option>)}
-                  </select>
-                </label>
+                <div className="flex items-center gap-2 text-sm text-muted">
+                  <label htmlFor="log-page-size">Rows per page</label>
+                  <Dropdown id="log-page-size" value={size} compact
+                    options={PAGE_SIZES.map((value) => ({ value, label: String(value) }))}
+                    onChange={(size) => updateView({ size })} />
+                </div>
                 <div className="flex items-center gap-2">
-                  <Button type="button" variant="quiet" className="h-8 px-3 text-sm" disabled={page === 0}
+                  <Button type="button" variant="quiet" className="touch-action h-8 px-3 text-sm" disabled={page === 0}
                     onClick={() => updateView({ page: page - 1 })}>Previous</Button>
                   <span className="text-sm whitespace-nowrap text-muted">Page {page + 1} of {pages}</span>
-                  <Button type="button" variant="quiet" className="h-8 px-3 text-sm" disabled={page === pages - 1}
+                  <Button type="button" variant="quiet" className="touch-action h-8 px-3 text-sm" disabled={page === pages - 1}
                     onClick={() => updateView({ page: page + 1 })}>Next</Button>
                 </div>
               </nav>

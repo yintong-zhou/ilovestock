@@ -228,7 +228,7 @@ def _merge(defaults: dict, settings: dict, parent: str = "") -> None:
         defaults[key] = value
 
 
-def load_strategies(path: Path | None = None) -> StrategySettings:
+def load_strategies(path: Path | None = None, *, sec_contact_email: str = "") -> StrategySettings:
     """Read the strategy catalog and defer validating rules until a profile runs."""
     path = path or CONFIG_PATH.with_name("strategies.toml")
     overrides = {}
@@ -244,10 +244,12 @@ def load_strategies(path: Path | None = None) -> StrategySettings:
         profile = Profile(overrides.get("default_profile", _DEFAULT_VALUES["default_profile"]))
     except ValueError as exc:
         raise ConfigError("Invalid default_profile") from exc
-    agent = os.environ.get(
-        "ILOVESTOCK_SEC_USER_AGENT",
-        overrides.get("sec_user_agent", _DEFAULT_VALUES["sec_user_agent"]),
+    configured_agent = (
+        f"iLoveStock {sec_contact_email}"
+        if sec_contact_email
+        else overrides.get("sec_user_agent", _DEFAULT_VALUES["sec_user_agent"])
     )
+    agent = os.environ.get("ILOVESTOCK_SEC_USER_AGENT", configured_agent)
     return StrategySettings(profile, agent.strip() if isinstance(agent, str) else "", overrides)
 
 

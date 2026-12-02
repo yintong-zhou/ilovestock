@@ -260,4 +260,5 @@ export interface AppConfig extends RunMethods {
   max_candidates: number
   max_candidates_large: number
   proxies: string[]
+  sec_contact_email: string
 }

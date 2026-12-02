@@ -66,16 +66,16 @@ export default function Dashboard({ onApiError }: { onApiError: (e: unknown) => 
         {INTRO}
       </PageHeader>
 
-      <dl className="mb-6 grid grid-cols-2 overflow-hidden rounded-md border border-line bg-panel sm:grid-cols-4">
+      <dl className="mb-6 grid grid-cols-2 overflow-hidden rounded-md border border-line bg-panel @min-[36rem]/workspace:grid-cols-4">
         {stats.map(({ label, value, color }) => (
-          <div key={label} className="border-line px-4 py-3 not-last:border-r sm:px-6 sm:py-4 max-sm:even:border-r-0 max-sm:nth-[-n+2]:border-b">
+          <div key={label} className="min-w-0 border-line px-4 py-3 not-last:border-r @max-[36rem]/workspace:even:border-r-0 @max-[36rem]/workspace:nth-[-n+2]:border-b @min-[36rem]/workspace:px-6 @min-[36rem]/workspace:py-4">
             <dt className="text-sm text-secondary">{label}</dt>
             <dd className={`mt-1 text-3xl leading-tight font-semibold ${color}`}>{value.toLocaleString('en-US')}</dd>
           </div>
         ))}
       </dl>
 
-      <div className="grid items-start gap-6 xl:grid-cols-[minmax(0,6fr)_minmax(0,5fr)] [&>section]:mb-0">
+      <div className="grid items-start gap-6 @min-[63rem]/workspace:grid-cols-[minmax(0,6fr)_minmax(0,5fr)] [&>section]:mb-0">
         <Panel title="Criteria that blocked a BUY" aside={`${rows.length.toLocaleString('en-US')} tickers analyzed`}>
           {ranked.length === 0 ? (
             <p className="text-muted">No criterion blocked a BUY.</p>

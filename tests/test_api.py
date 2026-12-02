@@ -2,7 +2,7 @@
 
 import logging
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime
+from datetime import date, datetime
 from threading import Event
 from uuid import uuid4
 
@@ -15,6 +15,7 @@ from ilovestock.api import pin as pinmod
 from ilovestock.api.app import ProgressOut, create_app
 from ilovestock.errorlog import CsvLog
 from ilovestock.models import Quality
+from ilovestock.plus import PlusRun
 from ilovestock.providers import finviz
 from ilovestock.providers.finviz import FinvizProvider
 from ilovestock.providers.yahoo import YahooProvider
@@ -132,6 +133,35 @@ def test_config_read_and_update(client, tmp_path):
     assert "capital = 15000" in (tmp_path / "config.toml").read_text()
     assert client.put("/api/config", json={"risk_pct": 3}).status_code == 422  # method limit
     assert client.put("/api/config", json={"nope": 1}).status_code == 422
+
+
+@pytest.mark.parametrize(("route", "body"), [("analyze", {"tickers": ["HZO"]}), ("screen", {})])
+def test_edgar_contact_from_settings_is_used_by_igrowth_plus(
+    client, tmp_path, monkeypatch, route, body
+):
+    unlocked(client)
+    monkeypatch.delenv("ILOVESTOCK_SEC_USER_AGENT", raising=False)
+    assert client.get("/api/config").json().get("sec_contact_email") == ""
+    assert client.get("/api/strategies").json()["edgar_configured"] is False
+    run_request = {**body, "profile": "improved"}
+    missing = client.post(f"/api/{route}", json=run_request)
+    assert missing.status_code == 422 and "Settings" in missing.json()["detail"]
+    assert client.put("/api/config", json={"sec_contact_email": "invalid"}).status_code == 422
+
+    def offline_run(source, *_args, **_kwargs):
+        assert source.edgar.user_agent == "iLoveStock contact@example.org"
+        return PlusRun(date(2026, 12, 2), "test", "UNKNOWN", None, 0, 0, [], {}, [], [])
+
+    monkeypatch.setattr("ilovestock.api.app.run_plus", offline_run)
+    saved = client.put("/api/config", json={"sec_contact_email": " contact@example.org "})
+    assert saved.status_code == 200 and saved.json()["sec_contact_email"] == "contact@example.org"
+    assert cfgmod.load(tmp_path / "config.toml").sec_contact_email == "contact@example.org"
+    assert client.get("/api/strategies").json()["edgar_configured"] is True
+    run = client.post(f"/api/{route}", json=run_request)
+    assert run.status_code == 200, run.text
+    assert run.json()["profile"] == "improved"
+    client.put("/api/config", json={"sec_contact_email": ""}).raise_for_status()
+    assert client.get("/api/strategies").json()["edgar_configured"] is False
 
 
 def test_legacy_baseline_is_equivalent_to_picking_with_yoy(client):

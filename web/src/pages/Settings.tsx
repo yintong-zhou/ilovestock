@@ -48,7 +48,7 @@ const GROUPS: { title: string; fields: [NumKey, string, string?][] }[] = [
 const WHOLE: NumKey[] = ['max_candidates', 'max_candidates_large']
 
 // One grid for every settings panel, so fields line up from panel to panel.
-const GRID = 'grid gap-6 sm:grid-cols-2 sm:items-start lg:grid-cols-3'
+const GRID = 'form-grid gap-x-6 @min-[26rem]/panel:grid-cols-2 @min-[44rem]/panel:grid-cols-3'
 
 function PinForm({ onApiError }: { onApiError: (e: unknown) => void }) {
   const [current, setCurrent] = useState('')
@@ -79,7 +79,7 @@ function PinForm({ onApiError }: { onApiError: (e: unknown) => void }) {
       <form onSubmit={submit} className={GRID}>
         <Field label="Current PIN">{pinInput(current, setCurrent)}</Field>
         <Field label="New PIN" hint="4 to 8 digits">{pinInput(next, setNext)}</Field>
-        <div className="sm:pt-7">
+        <div className="form-action @min-[26rem]/panel:col-span-2 @min-[44rem]/panel:col-span-1">
           <Button type="submit" disabled={!current || !next}>
             Change PIN
           </Button>
@@ -90,7 +90,10 @@ function PinForm({ onApiError }: { onApiError: (e: unknown) => void }) {
   )
 }
 
-export default function Settings({ onApiError }: { onApiError: (e: unknown) => void }) {
+export default function Settings({ onApiError, onSaved }: {
+  onApiError: (e: unknown) => void
+  onSaved: () => void
+}) {
   const [cfg, setCfg] = useState<AppConfig | null>(null)
   const [msg, setMsg] = useState<{ kind: 'error' | 'info'; text: string } | null>(null)
 
@@ -107,6 +110,7 @@ export default function Settings({ onApiError }: { onApiError: (e: unknown) => v
     try {
       setCfg(await api.putConfig(cfg))
       setMsg({ kind: 'info', text: 'Settings saved.' })
+      onSaved()
     } catch (err) {
       setMsg({ kind: 'error', text: (err as Error).message })
       onApiError(err)
@@ -116,17 +120,27 @@ export default function Settings({ onApiError }: { onApiError: (e: unknown) => v
   return (
     <>
       <PageHeader title="Settings">
-        Configure iGrowth Picking and the network here. The iGrowth+ profile rules live in <code>strategies.toml</code>.
+        Configure iGrowth Picking, the network, and the SEC EDGAR contact for iGrowth+.
       </PageHeader>
       <PinForm onApiError={onApiError} />
       {cfg && (
         <form onSubmit={save}>
+          <Panel title="iGrowth+">
+            <div className={GRID}>
+              <Field label="SEC EDGAR contact email"
+                hint="iGrowth+ includes this email with requests to SEC EDGAR.">
+                <input className={inputClass} type="email" autoComplete="email" spellCheck={false}
+                  placeholder="you@example.com" value={cfg.sec_contact_email}
+                  onChange={(e) => setCfg({ ...cfg, sec_contact_email: e.target.value })} />
+              </Field>
+            </div>
+          </Panel>
           {GROUPS.map((g) => (
             <Panel key={g.title} title={g.title}>
               <div className={GRID}>
                 {g.fields.map(([key, label, hint]) => (
                   <Field key={key} label={label} hint={hint}>
-                    <input className={inputClass} type="number" required value={cfg[key]}
+                    <input className={inputClass} type="number" required value={Number.isNaN(cfg[key]) ? '' : cfg[key]}
                       {...(WHOLE.includes(key) ? { step: 1, min: 1, max: 500 } : { step: 'any' })}
                       onChange={(e) => setCfg({ ...cfg, [key]: e.target.valueAsNumber })} />
                   </Field>
@@ -143,7 +157,7 @@ export default function Settings({ onApiError }: { onApiError: (e: unknown) => v
             </Field>
           </Panel>
           <div className="flex flex-wrap items-center gap-4">
-            <Button type="submit">Save settings</Button>
+            <Button type="submit" className="touch-action">Save settings</Button>
           </div>
           {msg && <Message kind={msg.kind}>{msg.text}</Message>}
         </form>

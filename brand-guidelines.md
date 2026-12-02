@@ -66,9 +66,9 @@ The app's navigation uses 18px line icons with a 1.5px stroke. Keep the icon and
 
 - Use a 4px grid for the app, with 8px between closely related elements and 16px or 24px of panel padding. Page gutters range from 16px to 48px.
 - Use a 4px radius for controls and a 6px radius for panels. Use thin borders to separate surfaces, table rows and sections.
-- The desktop sidebar is 240px wide. **Settings** sits just above **Lock** at the bottom. Below 768px, use the compact top bar with the two actions side by side and the page links on a scrollable second row.
+- The desktop sidebar is 240px wide. **Settings** sits just above **Lock** at the bottom. Below 1024px, use the full-width top bar with the two actions side by side and keep the active page visible in the scrollable second row.
 - Group **Strategy**, **Entry point**, and **Growth basis** in the run form for iGrowth Picking. Use the same select styling in Analysis and Screener.
-- In **Logs**, place search and filters above the table and pagination below it. On narrow screens the controls wrap and the table scrolls horizontally within its panel.
+- In **Logs**, place search and filters above the entries and pagination below them. On narrow panels, logs and stock results reflow into stacked rows. Comparison tables that need their columns stay scrollable within the panel.
 
 ## Data visualization and motion
 

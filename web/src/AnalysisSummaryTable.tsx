@@ -1,4 +1,4 @@
-import { VerdictBadge } from './components'
+import { ColumnCaption, TableViewport, VerdictBadge } from './components'
 import { when } from './format'
 import { savedStrategyLabel } from './strategy'
 import type { ArchivedAnalysis, HistoryRow } from './types'
@@ -8,35 +8,38 @@ export default function AnalysisSummaryTable({ rows, showTicker = true }: {
   showTicker?: boolean
 }) {
   return (
-    <div className="overflow-x-auto">
-      <table className="w-full text-left text-sm">
-        <thead className="text-muted">
-          <tr className="border-b border-line">
-            {showTicker && <th scope="col" className="py-2 pr-4 font-normal">Ticker</th>}
-            <th scope="col" className="py-2 pr-4 font-normal">Strategy</th>
-            <th scope="col" className="py-2 pr-4 font-normal">Result</th>
-            <th scope="col" className="py-2 font-normal">Analyzed</th>
+    <TableViewport label="Analysis summaries">
+      <table role="table" className="reflow-table w-full text-left text-sm">
+        <thead role="rowgroup" className="text-muted">
+          <tr role="row" className="border-b border-line">
+            {showTicker && <th role="columnheader" scope="col" className="py-2 pr-4 font-normal">Ticker</th>}
+            <th role="columnheader" scope="col" className="py-2 pr-4 font-normal">Strategy</th>
+            <th role="columnheader" scope="col" className="py-2 pr-4 font-normal">Result</th>
+            <th role="columnheader" scope="col" className="py-2 font-normal">Analyzed</th>
           </tr>
         </thead>
-        <tbody>
+        <tbody role="rowgroup">
           {rows.map((row) => (
-            <tr key={row.id} className="border-b border-line/60 last:border-0">
+            <tr key={row.id} role="row" className="border-b border-line/60 last:border-0">
               {showTicker && (
-                <th scope="row" className="py-3 pr-4">
+                <th role="rowheader" scope="row" className="py-3 pr-4">
                   <a href={`#history/${encodeURIComponent(row.ticker)}`} className="font-semibold text-teal-tint hover:underline">
                     {row.ticker}
                   </a>
                 </th>
               )}
-              <td className="py-3 pr-4 font-semibold">{savedStrategyLabel(row.profile)}</td>
-              <td className="py-3 pr-4">
+              <td role="cell" className="py-3 pr-4 font-semibold">{savedStrategyLabel(row.profile)}</td>
+              <td role="cell" className="py-3 pr-4">
+                <ColumnCaption>Result</ColumnCaption>
                 {row.profile === 'current' ? <VerdictBadge verdict={row.verdict} /> : row.outcome}
               </td>
-              <td className="py-3 whitespace-nowrap text-muted"><time dateTime={row.analyzed_at}>{when(row.analyzed_at)}</time></td>
+              <td role="cell" data-full={!showTicker || undefined} className="py-3 whitespace-nowrap text-muted">
+                <ColumnCaption>Analyzed</ColumnCaption><time dateTime={row.analyzed_at}>{when(row.analyzed_at)}</time>
+              </td>
             </tr>
           ))}
         </tbody>
       </table>
-    </div>
+    </TableViewport>
   )
 }

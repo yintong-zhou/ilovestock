@@ -4,6 +4,7 @@ import dataclasses
 import json
 import math
 import os
+import re
 import threading
 import tomllib
 from dataclasses import dataclass
@@ -51,6 +52,7 @@ max_candidates_large = 200  # with large and giant caps (--include-large)
 [network]                # Finviz and Yahoo use these in order; SEC EDGAR always direct
 # If every proxy fails, the request goes direct: Finviz/Yahoo then see your IP.
 proxies = []             # e.g. ["http://user:pass@host:8080"]
+sec_contact_email = ""  # iGrowth+ uses this to identify SEC EDGAR requests
 """
 DEFAULTS: dict[str, dict] = tomllib.loads(TEMPLATE)
 
@@ -79,6 +81,7 @@ class Config:
     max_candidates: int
     max_candidates_large: int
     proxies: tuple[str, ...] = ()
+    sec_contact_email: str = ""
 
     def __post_init__(self):
         if not isinstance(self.proxies, list | tuple) or not all(
@@ -108,6 +111,14 @@ class Config:
                 ok = type(v) in (int, float) and math.isfinite(v)
             if not ok:
                 raise ConfigError(f"{f.name}: invalid value {v!r}")
+        email = self.sec_contact_email.strip()
+        if email and (
+            not email.isascii()
+            or not email.isprintable()
+            or not re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", email)
+        ):
+            raise ConfigError("Enter a valid SEC EDGAR contact email")
+        object.__setattr__(self, "sec_contact_email", email)
         if self.capital <= 0:
             raise ConfigError("capital must be > 0")
         if not 0 < self.risk_pct <= MAX_RISK_PCT:

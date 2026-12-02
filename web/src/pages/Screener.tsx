@@ -1,7 +1,7 @@
 import { type FormEvent, useState } from 'react'
 
 import { api } from '../api'
-import { Button, Field, inputClass, JobProgress, Message, PageHeader, Panel } from '../components'
+import { Button, ColumnCaption, Field, inputClass, JobProgress, Message, PageHeader, Panel, TableViewport } from '../components'
 import { download, pct, points, rowClick } from '../format'
 import { PlusResults } from '../PlusResults'
 import { analysisHash, growthBasisLabels, profileLabels } from '../strategy'
@@ -18,7 +18,7 @@ function rank(r: number | null, n: number) {
 function Note({ hit, n }: { hit: ScreenHit; n: number }) {
   const q = hit.quality
   return (
-    <div className="space-y-1 border-t border-line bg-canvas/40 px-6 py-4 text-sm text-muted">
+    <div className="space-y-1 border-t border-line bg-canvas/40 p-3 text-sm text-muted sm:p-4">
       <p>
         ROIC {pct(q.roic_pct)} → {rank(hit.roic_rank, n)}
       </p>
@@ -78,7 +78,7 @@ export default function Screener({
 
       <Panel>
         <form onSubmit={submit} className="flex flex-col gap-6">
-          <div className="grid items-start gap-4 sm:grid-cols-2 xl:grid-cols-3">
+          <div className="form-grid strategy-fields">
             <StrategySelect profile={profile} onChange={setSelected} settings={strategies} busy={busy} />
             {profile === 'current' && (
               <MethodSelects methods={methods} busy={busy} screening
@@ -86,28 +86,28 @@ export default function Screener({
             )}
           </div>
           {profile === 'current' && (
-            <label className="flex items-center gap-2 text-sm">
-              <input type="checkbox" className="size-4 accent-teal" checked={includeLarge}
+            <label className="flex items-start gap-2 text-sm leading-5">
+              <input type="checkbox" className="mt-0.5 size-4 shrink-0 accent-teal" checked={includeLarge}
                 onChange={(e) => setIncludeLarge(e.target.checked)} />
               Include large and giant caps: the Market cap rule is skipped, Analysis still fails them on it
             </label>
           )}
-          <div className="flex flex-wrap items-start gap-4">
-            <div className="w-32">
-              <Field label="Max results" hint={`1 to ${MAX_RESULTS}`}>
-                <input
-                  type="number"
-                  min={1}
-                  max={MAX_RESULTS}
-                  className={inputClass}
-                  value={Number.isNaN(max) ? '' : max}
-                  onChange={(e) => setMax(e.target.valueAsNumber)}
-                />
-              </Field>
+          <div className="form-grid grid-cols-[8rem_auto] justify-start">
+            <Field label="Max results" hint={`1 to ${MAX_RESULTS}`}>
+              <input
+                type="number"
+                min={1}
+                max={MAX_RESULTS}
+                className={inputClass}
+                value={Number.isNaN(max) ? '' : max}
+                onChange={(e) => setMax(e.target.valueAsNumber)}
+              />
+            </Field>
+            <div className="form-action">
+              <Button type="submit" disabled={busy || !valid || !defaultReady}>
+                {busy ? 'Searching…' : 'Search'}
+              </Button>
             </div>
-            <Button type="submit" className="mt-7" disabled={busy || !valid || !defaultReady}>
-              {busy ? 'Searching…' : 'Search'}
-            </Button>
           </div>
         </form>
         {busy && profile !== 'improved' && <Message kind="info">Checking each candidate takes a few seconds. The maximum number of candidates is in Settings.</Message>}
@@ -129,12 +129,12 @@ export default function Screener({
           {result.hits.length === 0 ? (
             <Message kind="info">No stock passes every fundamental rule.</Message>
           ) : (
-            <div className="-m-4 overflow-x-auto sm:-m-6">
-              <table className="w-full min-w-[640px] text-left">
-                <thead className="text-sm text-muted">
-                  <tr className="border-b border-line">
+            <TableViewport label="Screener results">
+              <table role="table" className="reflow-table w-full text-left">
+                <thead role="rowgroup" className="text-sm text-muted">
+                  <tr role="row" className="border-b border-line">
                     {cols.map((h, i) => (
-                      <th key={h} className={`px-6 py-3 font-normal ${i >= 3 ? 'text-right' : ''}`}>
+                      <th key={h} role="columnheader" scope="col" className={`py-3 pr-4 font-normal last:pr-0 ${i >= 3 ? 'text-right' : ''}`}>
                         {h}
                       </th>
                     ))}
@@ -143,14 +143,14 @@ export default function Screener({
                 {result.hits.map((h, i) => {
                   const isOpen = open === h.ticker
                   return (
-                    <tbody key={h.ticker} className="border-b border-line last:border-0">
-                      <tr onClick={rowClick(() => setOpen(isOpen ? null : h.ticker))}
+                    <tbody key={h.ticker} role="rowgroup" className="border-b border-line last:border-0">
+                      <tr role="row" onClick={rowClick(() => setOpen(isOpen ? null : h.ticker))}
                         className={`cursor-pointer ${isOpen ? 'bg-well' : 'hover:bg-well/60'}`}>
-                        <td className="px-6 py-3 text-muted">{i + 1}</td>
-                        <td className="px-6 py-3">
+                        <td role="cell" className="py-3 pr-4 text-muted"><ColumnCaption>Rank</ColumnCaption>{i + 1}</td>
+                        <th role="rowheader" scope="row" className="py-3 pr-4">
                           <button
                             type="button"
-                            className="flex items-center gap-2 font-semibold text-teal-tint hover:text-text"
+                            className="touch-action flex items-center gap-2 font-semibold text-teal-tint hover:text-text"
                             onClick={() => setOpen(isOpen ? null : h.ticker)}
                             aria-expanded={isOpen}
                           >
@@ -160,15 +160,15 @@ export default function Screener({
                             </svg>
                             {h.ticker}
                           </button>
-                        </td>
-                        <td className="px-6 py-3">{h.market_cap ?? 'N/D'}</td>
-                        <td className="px-6 py-3 text-right">{pct(h.quality.roic_pct)}</td>
-                        <td className="px-6 py-3 text-right">{points(h.quality.margin_change_pt)}</td>
-                        <td className="px-6 py-3 text-right font-semibold">{Math.round(h.score)}</td>
+                        </th>
+                        <td role="cell" className="py-3 pr-4"><ColumnCaption>Market cap</ColumnCaption>{h.market_cap ?? 'N/D'}</td>
+                        <td role="cell" className="py-3 pr-4 text-right"><ColumnCaption>ROIC</ColumnCaption>{pct(h.quality.roic_pct)}</td>
+                        <td role="cell" className="py-3 pr-4 text-right"><ColumnCaption>Op. margin Δ (1y)</ColumnCaption>{points(h.quality.margin_change_pt)}</td>
+                        <td role="cell" className="py-3 text-right font-semibold"><ColumnCaption>Quality score</ColumnCaption>{Math.round(h.score)}</td>
                       </tr>
                       {isOpen && (
-                        <tr>
-                          <td colSpan={cols.length} className="p-0">
+                        <tr role="row" className="reflow-detail">
+                          <td role="cell" colSpan={cols.length} data-full className="p-0">
                             <Note hit={h} n={result.passed} />
                           </td>
                         </tr>
@@ -177,12 +177,11 @@ export default function Screener({
                   )
                 })}
               </table>
-            </div>
+            </TableViewport>
           )}
         </Panel>
       )}
 
-      {/* outside the panel: the table's negative margin would slide under it */}
       {result && !result.improved && result.errors.length > 0 && (
         <div className="mb-6 -mt-4">
           <Message kind="info">

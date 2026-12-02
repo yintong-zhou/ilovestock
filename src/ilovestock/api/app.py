@@ -218,8 +218,7 @@ def create_app(
 
         if not sec_user_agent:
             raise cfgmod.ConfigError(
-                f"To use iGrowth+, set sec_user_agent in {strategy_path} "
-                'to "iLoveStock YOUR_EMAIL".'
+                "To use iGrowth+, add your SEC EDGAR contact email in Settings."
             )
         return PlusSources(sec_user_agent, DEFAULT_CACHE_DIR / "3q-plus")
 
@@ -376,16 +375,22 @@ def create_app(
     @app.get("/api/strategies", dependencies=[Depends(session)])
     def strategies() -> dict:
         try:
-            settings = load_strategies(strategy_path)
+            cfg = cfgmod.load(cfg_path)
+        except (cfgmod.ConfigError, OSError):
+            # Keep the strategy catalog available if iGrowth Picking's config is invalid.
+            cfg = None
+        try:
+            settings = load_strategies(
+                strategy_path, sec_contact_email=cfg.sec_contact_email if cfg else ""
+            )
         except cfgmod.ConfigError as e:
             raise HTTPException(422, str(e)) from e
         default_profile, growth_basis = settings.resolve(None)
-        try:
-            cfg = cfgmod.load(cfg_path, {"growth_basis": growth_basis})
-            default_methods = CurrentMethods.from_config(cfg)
-        except (cfgmod.ConfigError, OSError):
-            # Keep the strategy catalog available if iGrowth Picking's config is invalid.
-            default_methods = None
+        default_methods = (
+            CurrentMethods(entry_mode=cfg.entry_mode, growth_basis=growth_basis or cfg.growth_basis)
+            if cfg
+            else None
+        )
         return {
             "default_profile": default_profile,
             "profiles": LABELS,
@@ -397,8 +402,11 @@ def create_app(
     def analyze(body: AnalyzeIn, request: Request) -> AnalyzeOut:
         with report("analyze", request, body.run_id) as progress:
             try:
-                proxies.configure(cfgmod.load(cfg_path).proxies)  # every profile, before any fetch
-                settings = load_strategies(strategy_path)
+                base_config = cfgmod.load(cfg_path)
+                proxies.configure(base_config.proxies)  # every profile, before any fetch
+                settings = load_strategies(
+                    strategy_path, sec_contact_email=base_config.sec_contact_email
+                )
                 profile, overrides = body.resolve(settings)
                 parameters = settings.parameters(profile)
                 cfg = cfgmod.load(cfg_path, overrides) if profile != Profile.IMPROVED else None
@@ -474,8 +482,11 @@ def create_app(
         # ponytail: synchronous like /api/analyze; the config's max_candidates bound it
         with report("screen", request, body.run_id) as progress:
             try:
-                proxies.configure(cfgmod.load(cfg_path).proxies)  # every profile, before any fetch
-                settings = load_strategies(strategy_path)
+                base_config = cfgmod.load(cfg_path)
+                proxies.configure(base_config.proxies)  # every profile, before any fetch
+                settings = load_strategies(
+                    strategy_path, sec_contact_email=base_config.sec_contact_email
+                )
                 profile, overrides = body.resolve(settings)
                 parameters = settings.parameters(profile)
                 if body.include_large and profile != Profile.CURRENT:

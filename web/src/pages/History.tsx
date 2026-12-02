@@ -2,7 +2,8 @@ import { type FormEvent, useCallback, useEffect, useState } from 'react'
 
 import AnalysisSummaryTable from '../AnalysisSummaryTable'
 import { api } from '../api'
-import { Button, CriteriaTable, Field, inputClass, Message, PageHeader, Panel, RuleGroup, StatusText, VerdictBadge, WatchButton } from '../components'
+import { Button, CriteriaTable, Field, inputClass, Message, PageHeader, Panel, RuleGroup, StatusText, TableViewport, VerdictBadge, WatchButton } from '../components'
+import { Dropdown } from '../Dropdown'
 import { download, fmt, groups, latestByTicker, today, toHistory, when } from '../format'
 import { savedStrategyLabel } from '../strategy'
 import type { ArchivedAnalysis, CriterionResult, HistoryEdit, HistoryRow, Status, Verdict } from '../types'
@@ -73,27 +74,26 @@ function TickerList({ rows, view, onView, onPdf, onDelete }: {
   return (
     <Panel title="iGrowth Picking analyses" aside={`${rows.length} analyses`}>
       <div className="mb-4 flex flex-wrap items-center gap-4">
-        <div role="group" aria-label="Show" className="flex flex-wrap rounded-sm border border-line">
+        <div role="group" aria-label="Show" className="grid w-full grid-cols-2 gap-px overflow-hidden rounded-sm border border-line bg-line @min-[34rem]/panel:flex @min-[34rem]/panel:w-auto">
           {FILTERS.map((f) => (
             <button key={f} type="button" aria-pressed={view.filter === f}
               onClick={() => onView({ ...view, filter: f, page: 0 })}
-              className={`h-10 border-line px-4 not-last:border-r first:rounded-l-sm last:rounded-r-sm ${
-                view.filter === f ? 'bg-teal font-semibold text-white' : 'text-muted hover:text-text'}`}>
+              className={`touch-action min-h-10 px-2 py-2 text-sm leading-tight focus-visible:-outline-offset-2 @min-[34rem]/panel:px-4 ${
+                view.filter === f ? 'bg-teal font-semibold text-white' : 'bg-panel text-muted hover:text-text'}`}>
               {f}
             </button>
           ))}
         </div>
-        <label className="ml-auto flex items-center gap-2 text-sm whitespace-nowrap text-muted">
-          Rows per page
-          <select className={`${inputClass} w-auto`} value={view.size}
-            onChange={(e) => onView({ ...view, size: Number(e.target.value), page: 0 })}>
-            {PAGE_SIZES.map((n) => <option key={n}>{n}</option>)}
-          </select>
-        </label>
-        <Button type="button" variant="quiet" disabled={shown.length === 0} onClick={() => onPdf(shown.map((t) => t.last.id))}>
+        <div className="flex items-center gap-2 text-sm whitespace-nowrap text-muted @min-[48rem]/panel:ml-auto">
+          <label htmlFor="history-page-size">Rows per page</label>
+          <Dropdown id="history-page-size" value={view.size} compact
+            options={PAGE_SIZES.map((value) => ({ value, label: String(value) }))}
+            onChange={(size) => onView({ ...view, size, page: 0 })} />
+        </div>
+        <Button type="button" variant="quiet" className="touch-action" disabled={shown.length === 0} onClick={() => onPdf(shown.map((t) => t.last.id))}>
           Download PDF
         </Button>
-        <Button type="button" variant="quiet" className="hover:border-fail hover:text-fail" disabled={chosen.size === 0} onClick={remove}>
+        <Button type="button" variant="quiet" className="touch-action hover:border-fail hover:text-fail" disabled={chosen.size === 0} onClick={remove}>
           Delete selected{chosen.size > 0 && ` (${chosen.size})`}
         </Button>
       </div>
@@ -106,7 +106,7 @@ function TickerList({ rows, view, onView, onPdf, onDelete }: {
         </p>
       ) : (
         <>
-          <div className="overflow-x-auto">
+          <TableViewport label="Saved analyses">
             <table className="w-full text-left text-sm">
               <thead className="text-muted">
                 <tr className="border-b border-line">
@@ -146,7 +146,7 @@ function TickerList({ rows, view, onView, onPdf, onDelete }: {
                 ))}
               </tbody>
             </table>
-          </div>
+          </TableViewport>
           <div className="mt-4 flex flex-wrap items-center gap-2">
             <span className="text-sm text-muted">
               {start + 1}–{start + slice.length} of {shown.length}
@@ -222,11 +222,10 @@ function EditForm({ row, onSave, onCancel }: { row: HistoryRow; onSave: (c: Hist
       <p className="mb-4 text-sm text-muted">
         Changing verdict, price or levels marks this analysis as edited. The note is yours and does not.
       </p>
-      <div className="grid gap-4 sm:grid-cols-3 lg:grid-cols-6">
+      <div className="form-grid grid-cols-2 @min-[28rem]/history-card:grid-cols-3 @min-[44rem]/history-card:grid-cols-6">
         <Field label="Verdict">
-          <select className={inputClass} value={verdict} onChange={(e) => setVerdict(e.target.value as Verdict)}>
-            {VERDICTS.map((v) => <option key={v}>{v}</option>)}
-          </select>
+          <Dropdown value={verdict} onChange={setVerdict}
+            options={VERDICTS.map((value) => ({ value, label: value }))} />
         </Field>
         {NUMBER_FIELDS.map((k) => (
           <Field key={k} label={k[0].toUpperCase() + k.slice(1)}>
@@ -240,7 +239,7 @@ function EditForm({ row, onSave, onCancel }: { row: HistoryRow; onSave: (c: Hist
       </div>
       <div className="mt-4">
         <Field label="Note">
-          <textarea className={`${inputClass} h-20 py-2`} maxLength={1000} value={note} onChange={(e) => setNote(e.target.value)}
+          <textarea className={inputClass} rows={3} maxLength={1000} value={note} onChange={(e) => setNote(e.target.value)}
             placeholder="e.g. bought at 24.50" />
         </Field>
       </div>
@@ -264,7 +263,7 @@ function AnalysisCard({ row, onEdit, onDelete }: { row: HistoryRow; onEdit: (c: 
     ['Shares', row.shares === null ? 'N/D' : String(row.shares)],
   ]
   return (
-    <article className="rounded-md border border-line bg-panel p-6">
+    <article className="@container/history-card min-w-0 rounded-md border border-line bg-panel p-4 sm:p-6">
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
         <h3 className="font-semibold">{when(row.analyzed_at)}</h3>
         <span className="text-sm font-semibold">{savedStrategyLabel(row.profile)}</span>
@@ -275,23 +274,23 @@ function AnalysisCard({ row, onEdit, onDelete }: { row: HistoryRow; onEdit: (c: 
             edited {when(row.edited_at)}
           </span>
         )}
-        <div className="ml-auto flex gap-2">
-          <Button variant="quiet" className="h-8 px-3 text-sm" onClick={() => setOpen(!open)} aria-expanded={open}>
+        <div className="flex w-full flex-wrap gap-2 @min-[44rem]/history-card:ml-auto @min-[44rem]/history-card:w-auto">
+          <Button variant="quiet" className="touch-action h-8 px-3 text-sm" onClick={() => setOpen(!open)} aria-expanded={open}>
             {open ? 'Hide criteria' : 'Criteria'}
           </Button>
-          <Button variant="quiet" className="h-8 px-3 text-sm" onClick={() => setEditing(!editing)}>Edit</Button>
-          <Button variant="quiet" className="h-8 px-3 text-sm hover:border-fail hover:text-fail" onClick={onDelete}>Delete</Button>
+          <Button variant="quiet" className="touch-action h-8 px-3 text-sm" onClick={() => setEditing(!editing)}>Edit</Button>
+          <Button variant="quiet" className="touch-action h-8 px-3 text-sm hover:border-fail hover:text-fail" onClick={onDelete}>Delete</Button>
         </div>
       </div>
-      <dl className="mt-4 grid grid-cols-2 gap-4 sm:grid-cols-5">
+      <dl className="mt-4 grid grid-cols-2 gap-4 @min-[32rem]/history-card:grid-cols-5">
         {levels.map(([label, value]) => (
           <div key={label}>
             <dt className="text-sm text-muted">{label}</dt>
-            <dd className="mt-1 text-lg font-semibold">{value}</dd>
+            <dd className="mt-1 text-lg font-semibold wrap-anywhere">{value}</dd>
           </div>
         ))}
       </dl>
-      {row.note && <p className="mt-4 rounded-sm bg-well px-4 py-2 text-sm whitespace-pre-wrap">{row.note}</p>}
+      {row.note && <p className="mt-4 rounded-sm bg-well px-4 py-2 text-sm wrap-anywhere whitespace-pre-wrap">{row.note}</p>}
       {open && (
         <div className="mt-6 flex flex-col gap-6">
           {row.reasons.length > 0 && (

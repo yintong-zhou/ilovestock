@@ -1,8 +1,15 @@
-import { Field, inputClass } from './components'
+import { Field } from './components'
+import { Dropdown } from './Dropdown'
 import { entryModeLabels, growthBasisLabels, profileLabels } from './strategy'
 import type { Profile, RunMethodOverrides, RunMethods, Strategies } from './types'
 
-const selectClass = `${inputClass} focus-visible:ring-2 focus-visible:ring-teal-tint disabled:opacity-60`
+const profiles = Object.keys(profileLabels) as Profile[]
+const entryOptions = (Object.keys(entryModeLabels) as RunMethods['entry_mode'][]).map(
+  (value) => ({ value, label: entryModeLabels[value] }),
+)
+const growthOptions = (Object.keys(growthBasisLabels) as RunMethods['growth_basis'][]).map(
+  (value) => ({ value, label: growthBasisLabels[value] }),
+)
 
 export function StrategySelect({
   profile,
@@ -17,20 +24,16 @@ export function StrategySelect({
 }) {
   const labels = settings?.profiles ?? profileLabels
   const hint = profile === 'improved' && settings?.edgar_configured === false
-    ? 'Add your SEC EDGAR contact email to strategies.toml to use iGrowth+.'
+    ? 'Add your SEC EDGAR contact email in Settings to use iGrowth+.'
     : undefined
   return (
     <Field label="Strategy" hint={hint}>
-      <select
-        className={selectClass}
+      <Dropdown
         value={profile}
-        onChange={(event) => onChange(event.target.value as Profile)}
+        options={profiles.map((value) => ({ value, label: labels[value] }))}
+        onChange={onChange}
         disabled={busy}
-      >
-        {(Object.keys(profileLabels) as Profile[]).map((id) => (
-          <option key={id} value={id}>{labels[id]}</option>
-        ))}
-      </select>
+      />
     </Field>
   )
 }
@@ -44,18 +47,12 @@ export function MethodSelects({ methods, onChange, busy, screening = false }: {
   return (
     <>
       <Field label="Entry point" hint={screening ? 'Used when you open these tickers in Analysis' : undefined}>
-        <select className={selectClass} value={methods.entry_mode ?? ''} disabled={busy}
-          onChange={(e) => onChange({ entry_mode: e.target.value as RunMethods['entry_mode'] })}>
-          {!methods.entry_mode && <option value="" disabled>Use saved default</option>}
-          {Object.entries(entryModeLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-        </select>
+        <Dropdown value={methods.entry_mode} options={entryOptions} disabled={busy}
+          placeholder="Use saved default" onChange={(entry_mode) => onChange({ entry_mode })} />
       </Field>
       <Field label="Growth basis">
-        <select className={selectClass} value={methods.growth_basis ?? ''} disabled={busy}
-          onChange={(e) => onChange({ growth_basis: e.target.value as RunMethods['growth_basis'] })}>
-          {!methods.growth_basis && <option value="" disabled>Use saved default</option>}
-          {Object.entries(growthBasisLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-        </select>
+        <Dropdown value={methods.growth_basis} options={growthOptions} disabled={busy}
+          placeholder="Use saved default" onChange={(growth_basis) => onChange({ growth_basis })} />
       </Field>
     </>
   )

@@ -1,14 +1,18 @@
 import { Fragment, useCallback, useEffect, useState } from 'react'
 
 import { api } from '../api'
-import { Button, Message, PageHeader, Panel, RuleGroup, VerdictBadge } from '../components'
+import { Button, ColumnCaption, Message, PageHeader, Panel, RuleGroup, TableViewport, VerdictBadge } from '../components'
 import { download, fmt, groups, latestByTicker, today, toHistory, when } from '../format'
 import type { HistoryRow } from '../types'
 
 const MAX = 50 // watchlist.MAX on the server
 
-function Level({ value, color }: { value: number | null; color: string }) {
-  return <td className={`py-3 pr-4 text-right ${value === null ? 'text-muted' : color}`}>{fmt(value)}</td>
+function Level({ label, value, color }: { label: string; value: number | null; color: string }) {
+  return (
+    <td role="cell" className={`py-3 pr-4 text-right ${value === null ? 'text-muted' : color}`}>
+      <ColumnCaption>{label}</ColumnCaption>{fmt(value)}
+    </td>
+  )
 }
 
 export default function Watchlist({ onApiError }: { onApiError: (e: unknown) => void }) {
@@ -93,52 +97,52 @@ export default function Watchlist({ onApiError }: { onApiError: (e: unknown) => 
               Download PDF
             </Button>
           </div>
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-sm">
-              <thead className="text-muted">
-                <tr className="border-b border-line">
-                  <th className="py-2 pr-4 font-normal">Ticker</th>
-                  <th className="py-2 pr-4 font-normal">Verdict</th>
-                  <th className="py-2 pr-4 font-normal">Fundamental</th>
-                  <th className="py-2 pr-4 font-normal">Technical</th>
-                  <th className="py-2 pr-4 text-right font-normal">Price</th>
-                  <th className="py-2 pr-4 text-right font-normal">Entry</th>
-                  <th className="py-2 pr-4 text-right font-normal">Stop</th>
-                  <th className="py-2 pr-4 text-right font-normal">Target</th>
-                  <th className="py-2 pr-4 font-normal">Last analysis</th>
-                  <th className="py-2 font-normal"><span className="sr-only">Actions</span></th>
+          <TableViewport label="Watchlist tickers">
+            <table role="table" className="reflow-table w-full text-left text-sm">
+              <thead role="rowgroup" className="text-muted">
+                <tr role="row" className="border-b border-line">
+                  {['Ticker', 'Verdict', 'Fundamental', 'Technical', 'Price', 'Entry', 'Stop', 'Target', 'Last analysis'].map((column, i) => (
+                    <th key={column} role="columnheader" scope="col" className={`py-2 pr-4 font-normal ${i >= 4 && i <= 7 ? 'text-right' : ''}`}>{column}</th>
+                  ))}
+                  <th role="columnheader" scope="col" className="py-2 font-normal"><span className="sr-only">Actions</span></th>
                 </tr>
               </thead>
-              <tbody>
+              <tbody role="rowgroup">
                 {tickers.map((t) => {
                   const row = latest.get(t)
                   const working = busy.includes(t)
                   return (
                     <Fragment key={t}>
-                      <tr onClick={toHistory(t)} className="cursor-pointer border-b border-line/60 hover:bg-white/5">
-                        <td className="py-3 pr-4">
+                      <tr role="row" onClick={toHistory(t)} className="cursor-pointer border-b border-line/60 hover:bg-white/5">
+                        <th role="rowheader" scope="row" className="py-3 pr-4">
                           <a href={`#history/${encodeURIComponent(t)}`} className={`font-semibold ${link}`}>{t}</a>
-                        </td>
+                        </th>
                         {row ? (
                           <>
-                            <td className="py-3 pr-4"><VerdictBadge verdict={row.verdict} /></td>
-                            <td className="py-3 pr-4"><RuleGroup title="Fundamental" items={groups(row.criteria).fundamental} /></td>
-                            <td className="py-3 pr-4"><RuleGroup title="Technical" items={groups(row.criteria).technical} /></td>
-                            <Level value={row.price} color="text-text" />
-                            <Level value={row.entry} color="text-text" />
-                            <Level value={row.stop} color="text-fail" />
-                            <Level value={row.target} color="text-pass" />
-                            <td className="py-3 pr-4 whitespace-nowrap text-muted">{when(row.analyzed_at)}</td>
+                            <td role="cell" className="py-3 pr-4"><VerdictBadge verdict={row.verdict} /></td>
+                            <td role="cell" className="py-3 pr-4">
+                              <ColumnCaption>Fundamental</ColumnCaption><RuleGroup title="Fundamental" items={groups(row.criteria).fundamental} />
+                            </td>
+                            <td role="cell" className="py-3 pr-4">
+                              <ColumnCaption>Technical</ColumnCaption><RuleGroup title="Technical" items={groups(row.criteria).technical} />
+                            </td>
+                            <Level label="Price" value={row.price} color="text-text" />
+                            <Level label="Entry" value={row.entry} color="text-text" />
+                            <Level label="Stop" value={row.stop} color="text-fail" />
+                            <Level label="Target" value={row.target} color="text-pass" />
+                            <td role="cell" data-full className="py-3 pr-4 whitespace-nowrap text-muted">
+                              <ColumnCaption>Last analysis</ColumnCaption><time dateTime={row.analyzed_at}>{when(row.analyzed_at)}</time>
+                            </td>
                           </>
                         ) : (
-                          <td colSpan={8} className="py-3 pr-4 text-muted">No saved analysis: Refresh runs one.</td>
+                          <td role="cell" colSpan={8} data-full className="py-3 pr-4 text-muted">No saved analysis: Refresh runs one.</td>
                         )}
-                        <td className="py-3 whitespace-nowrap">
-                          <span className="flex justify-end gap-2">
-                            <Button variant="quiet" className="h-8 px-3 text-sm" disabled={working} onClick={() => refresh(t)}>
+                        <td role="cell" data-full className="py-3">
+                          <span className="flex flex-wrap gap-2 @min-[44rem]/table-viewport:justify-end">
+                            <Button variant="quiet" className="touch-action h-8 px-3 text-sm" disabled={working} onClick={() => refresh(t)}>
                               {working ? 'Refreshing…' : 'Refresh'}
                             </Button>
-                            <Button variant="quiet" className="h-8 px-3 text-sm hover:border-fail hover:text-fail" disabled={working}
+                            <Button variant="quiet" className="touch-action h-8 px-3 text-sm hover:border-fail hover:text-fail" disabled={working}
                               onClick={() => remove(t)}>
                               Remove
                             </Button>
@@ -146,9 +150,9 @@ export default function Watchlist({ onApiError }: { onApiError: (e: unknown) => 
                         </td>
                       </tr>
                       {failed[t] && (
-                        <tr className="border-b border-line/60">
-                          <td colSpan={10} role="alert" className="pb-3 text-fail">
-                            {row ? 'Refresh failed, the last saved analysis is still shown' : 'Refresh failed'}: {failed[t]}
+                        <tr role="row" className="border-b border-line/60">
+                          <td role="cell" colSpan={10} data-full className="pb-3 text-fail">
+                            <span role="alert">{row ? 'Refresh failed, the last saved analysis is still shown' : 'Refresh failed'}: {failed[t]}</span>
                           </td>
                         </tr>
                       )}
@@ -157,7 +161,7 @@ export default function Watchlist({ onApiError }: { onApiError: (e: unknown) => 
                 })}
               </tbody>
             </table>
-          </div>
+          </TableViewport>
         </Panel>
       )}
     </>

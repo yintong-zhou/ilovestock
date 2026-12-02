@@ -102,10 +102,12 @@ The legacy `baseline_course` profile ID and old Analysis links open iGrowth Pick
 with YoY by default. These runs use the technical rules and settings of iGrowth
 Picking. Old `[baseline_course]` settings in `strategies.toml` have no effect.
 
-For iGrowth+, add `sec_user_agent = "iLoveStock contact@example.org"` to
-`~/.config/ilovestock/strategies.toml`, using your own contact email.
-You can also set `ILOVESTOCK_SEC_USER_AGENT` before starting the CLI or app.
-This identifies requests to the free SEC EDGAR service. Run
+For iGrowth+, open **Settings**, enter your **SEC EDGAR contact email** under
+**iGrowth+**, and save. This identifies requests to the free SEC EDGAR service
+from the app and CLI. You can also set `sec_contact_email` under `[network]` in
+`~/.config/ilovestock/config.toml`. When the field is blank, the app uses any
+`sec_user_agent` already set in `strategies.toml`. The
+`ILOVESTOCK_SEC_USER_AGENT` environment variable takes precedence. Run
 `ilovestock config strategies` to see the available TOML settings and defaults.
 `default_profile = "improved"` changes the default for new runs. Requests and
 commands with an explicit profile take precedence.
