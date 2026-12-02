@@ -4,7 +4,7 @@ import logging
 import math
 from collections import Counter
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime, time, timedelta
 from statistics import median
 from typing import Protocol
@@ -23,13 +23,19 @@ from ilovestock.plus_score import (
     fundamental_metrics,
     knockouts,
     score,
+    yahoo_metrics,
 )
 from ilovestock.plus_signals import (
+    EarningsReaction,
     Signal,
     Sizing,
+    Timing,
     detect_base,
     entry_signal,
+    entry_timing,
+    index_vs_sma,
     momentum,
+    post_earnings_reaction,
     regime,
     trade_size,
 )
@@ -38,9 +44,13 @@ from ilovestock.providers.edgar import Quarter, consecutive_quarters
 from ilovestock.providers.plus import Snapshot
 
 logger = logging.getLogger(__name__)
+_MARKET_INDEXES = {BENCHMARK: "S&P 500", "^DJI": "Dow Jones", "^IXIC": "Nasdaq Composite"}
 
 
 class Sources(Protocol):
+    @property
+    def use_sec(self) -> bool: ...
+
     def history(self, ticker: str) -> pd.DataFrame: ...
 
     def sample(
@@ -83,6 +93,7 @@ class PlusResult:
     scorecard: Scorecard | None = None
     rs_percentile: float | None = None
     signal: Signal | None = None
+    timing: Timing | None = None
     sizing: Sizing | None = None
     entry_reasons: list[str] = field(default_factory=list)
     candidate: bool = False
@@ -105,6 +116,8 @@ class PlusRun:
     results: list[PlusResult]
     shortlist: list[str]
     signal_cutoff: datetime | None = None
+    fundamentals_source: str = "sec"
+    indexes_above_sma: dict[str, bool | None] = field(default_factory=dict)
 
 
 @dataclass
@@ -113,8 +126,8 @@ class _Stock:
     daily: pd.DataFrame
     metrics: dict
     snapshot: object
-    period_end: date | None
     liquid: bool
+    period_end: date | None = None  # latest quarter behind the score
 
 
 def split_aligned(quarter: Quarter, splits: pd.Series) -> dict[str, float]:
@@ -144,7 +157,7 @@ def _is_positive(value):
     return value is not None and value != NA and math.isfinite(value) and value > 0
 
 
-def _snapshot_metrics(snapshot, m, cfg, period_end: date, session: date):
+def _snapshot_metrics(snapshot, m, cfg, *, yahoo: bool):
     s = cfg["scoring"]
     own, trans = snapshot.institutional_ownership, snapshot.institutional_change
     if (
@@ -180,22 +193,20 @@ def _snapshot_metrics(snapshot, m, cfg, period_end: date, session: date):
     rev = revision_buckets.get(revision_days)
     if rev is None:
         rev = (snapshot.rev_fy1, snapshot.rev_fy2) if revision_days == 60 else (None, None)
-    same_report = (
-        snapshot.report_period_end == period_end
-        and snapshot.last_earnings is not None
-        and snapshot.last_earnings <= session
-    )
     m.update(
-        sales_acceleration=acceleration(m["sales_growth"]),
-        eps_acceleration=acceleration(m["eps_growth"]),
         rev_fy1=rev[0],
         rev_fy2=rev[1],
-        eps_beat=snapshot.eps_beat if same_report else None,
-        revenue_beat=snapshot.revenue_beat if same_report else None,
         institutional_ok=inst_ok,
         insider_ok=insider_ok,
         peg=peg,
     )
+    if yahoo:
+        m.update(insider_ownership=insider, institutional_ownership=own)
+    else:
+        m.update(
+            sales_acceleration=acceleration(m["sales_growth"]),
+            eps_acceleration=acceleration(m["eps_growth"]),
+        )
 
 
 def _stock(
@@ -225,13 +236,14 @@ def _stock(
     )
     row = PlusResult(ticker, price, universe=[price_check, adv_check])
     if any(rule.status == CriterionStatus.FAIL for rule in row.universe):
-        return _Stock(row, daily, m, None, None, False)
+        return _Stock(row, daily, m, None, False)
 
+    yahoo = not source.use_sec
     snapshot = source.snapshot(ticker, observed, cutoff=cutoff)
     if (
         snapshot.observed_at is None
         or snapshot.observed_at.tzinfo is None
-        or snapshot.observed_at > cutoff
+        or (not yahoo and snapshot.observed_at > cutoff)
     ):
         snapshot = Snapshot()
     row.snapshot_observed_at = snapshot.observed_at
@@ -240,27 +252,51 @@ def _stock(
     instrument = snapshot.instrument_type
     listing = snapshot.us_listing
     excluded = instrument in u["exclude_types"] or listing is False
+    classification_reason = (
+        "Yahoo listing or security type unavailable"
+        if not excluded and (instrument is None or listing is None)
+        else "US-listed eligible common stock"
+    )
     row.universe.insert(
         0,
         check(
             "U-01",
             instrument if instrument and listing is not None else "Excluded" if excluded else None,
             not excluded and instrument in ("EQUITY", "STOCK", "COMMON_STOCK"),
-            "US-listed eligible common stock",
+            classification_reason,
         ),
     )
     if row.universe[0].status != CriterionStatus.PASS:
-        return _Stock(row, daily, m, snapshot, None, False)
+        return _Stock(row, daily, m, snapshot, False)
 
-    # Companyfacts records only a filing date, so same-day disclosures are postponed
-    # until the next session. This avoids assigning an after-close report to that close.
-    quarters = consecutive_quarters(
-        [q for q in source.quarters(ticker, session) if q.available_date < session]
-    )
+    if yahoo:
+        splits = raw.get("Stock Splits", pd.Series(dtype=float))
+        year_ago = snapshot.year_ago_quarter_end
+        split_free = (
+            year_ago is not None
+            and not splits.empty
+            and not splits.isna().any()
+            and splits.index[0].date() <= year_ago
+            and not splits.loc[pd.Timestamp(year_ago) :].ne(0).any()
+        )
+        metrics = yahoo_metrics(snapshot.yahoo_financials, cfg, split_free=split_free)
+        history_check = Check("U-05", NA, "Quarter history is required only with SEC EDGAR")
+        period_end = snapshot.quarter_end
+    else:
+        # Companyfacts records only a filing date. Same-day disclosures may be after the close.
+        quarters = consecutive_quarters(
+            [q for q in source.quarters(ticker, session) if q.available_date < session]
+        )
+        raw_splits = raw.get("Stock Splits", pd.Series(dtype=float))
+        metrics = fundamental_metrics([split_aligned(q, raw_splits) for q in quarters], price, cfg)
+        period_end = quarters[0].period_end if quarters else None
+        history_check = check(
+            "U-05",
+            len(quarters),
+            len(quarters) >= u["min_quarters_history"],
+            f"At least {u['min_quarters_history']} consecutive available quarters",
+        )
     cap_floor = u["min_micro_market_cap"] if u["allow_micro_caps"] else u["min_market_cap"]
-    enough = len(quarters) >= u["min_quarters_history"]
-    raw_splits = raw.get("Stock Splits", pd.Series(dtype=float))
-    metrics = fundamental_metrics([split_aligned(q, raw_splits) for q in quarters], price, cfg)
     cap = metrics["market_cap"]
     row.market_cap = cap
     row.universe += [
@@ -270,19 +306,14 @@ def _stock(
             cap is not None and cap >= cap_floor,
             f"Capitalization ≥ {cap_floor:,.0f} USD",
         ),
-        check(
-            "U-05",
-            len(quarters),
-            enough,
-            f"At least {u['min_quarters_history']} consecutive available quarters",
-        ),
+        history_check,
     ]
     m.update(metrics, price=price)
-    liquid = all(rule.status == CriterionStatus.PASS for rule in row.universe)
+    liquid = not _has_failed(row.universe)
     if liquid:
         row.knockouts = knockouts(m, cfg)
-        _snapshot_metrics(snapshot, m, cfg, quarters[0].period_end, session)
-    return _Stock(row, daily, m, snapshot, quarters[0].period_end if quarters else None, liquid)
+        _snapshot_metrics(snapshot, m, cfg, yahoo=yahoo)
+    return _Stock(row, daily, m, snapshot, liquid, period_end)
 
 
 def _percentile(value, peers) -> float | None:
@@ -331,30 +362,42 @@ def _earnings(stock: _Stock, session: date, benchmark: pd.Series, cfg: dict) -> 
     return "EARNINGS_DATE_STALE" if age > t["unknown_earnings_block_after_days"] else None
 
 
-def _reaction(stock: _Stock, cfg: dict) -> date | None:
+def _reaction(stock: _Stock, cfg: dict) -> EarningsReaction | None:
     meta = stock.snapshot
     last = meta.last_earnings
     if (
         not last
         or meta.last_earnings_after_close is None
-        or getattr(meta, "report_period_end", None) is None
-        or meta.report_period_end != stock.period_end
-        or (stock.daily.index > pd.Timestamp(last)).sum()
-        > cfg["technical"]["post_earnings"]["max_days_after"]
+        or pd.Timestamp(last) < stock.daily.index[0]
+        # The score must already include the reported quarter (strategy-plus.md 7.4).
+        or stock.period_end is None
+        or not 0 < (last - stock.period_end).days <= 120
     ):
         return None
     since = stock.daily.index.searchsorted(
         pd.Timestamp(last), side="right" if meta.last_earnings_after_close else "left"
     )
-    return stock.daily.index[since].date() if since < len(stock.daily) else None
+    if since >= len(stock.daily):
+        return None
+    return post_earnings_reaction(stock.daily, cfg, stock.daily.index[since].date())
 
 
 def _has_failed(rules: list[Check]) -> bool:
     return any(r.status in (CriterionStatus.FAIL, CriterionStatus.MISSING) for r in rules)
 
 
-def _prepare_entries(stock: _Stock, state: str, session: date, benchmark: pd.Series, cfg: dict):
+def _prepare_entries(
+    stock: _Stock,
+    state: str,
+    session: date,
+    benchmark: pd.Series,
+    cfg: dict,
+    reaction: EarningsReaction | None,
+):
     row, m = stock.row, stock.metrics
+    earnings = _earnings(stock, session, benchmark, cfg)
+    signal = entry_signal(stock.daily, cfg, reaction)
+    row.timing = entry_timing(stock.daily, m, cfg, state, earnings, signal)
     tier = row.scorecard.tier
     if tier not in ("PRIMARY", "SECONDARY"):
         row.entry_reasons.append(tier)
@@ -369,9 +412,9 @@ def _prepare_entries(stock: _Stock, state: str, session: date, benchmark: pd.Ser
     ):
         if enabled and m[metric] is not True:
             row.entry_reasons.append(reason + ("_MISSING_DATA" if m[metric] is None else ""))
-    if reason := _earnings(stock, session, benchmark, cfg):
-        row.entry_reasons.append(reason)
-    row.signal = entry_signal(stock.daily, cfg, _reaction(stock, cfg))
+    if earnings:
+        row.entry_reasons.append(earnings)
+    row.signal = signal
     if row.signal is None:
         last_volumes = stock.daily["Volume"].iloc[-t["volume_avg_days"] - 1 :]
         missing = len(last_volumes) <= t["volume_avg_days"] or last_volumes.isna().any()
@@ -395,6 +438,28 @@ def _fx(source: Sources, session: date) -> float | None:
     return None
 
 
+def _index_breadth(
+    source: Sources, benchmark: pd.Series, sma_days: int, progress: Progress | None
+) -> dict[str, bool | None]:
+    stamp = benchmark.index[-1]
+    flags = {}
+    for symbol, name in _MARKET_INDEXES.items():
+        if progress:
+            progress(f"Checking {name} benchmark", 0, 0)
+        try:
+            close = (
+                benchmark if symbol == BENCHMARK else source.history(symbol)["Close"].loc[:stamp]
+            )
+            trend = index_vs_sma(close, sma_days) if stamp in close.index else None
+        except Exception:
+            logger.warning(
+                "iGrowth+ index data unavailable", exc_info=True, extra={"ticker": symbol}
+            )
+            trend = None
+        flags[name] = trend > 0 if trend is not None else None
+    return flags
+
+
 def run_plus(
     source: Sources,
     cfg: dict,
@@ -415,78 +480,92 @@ def run_plus(
         raise DataError("No completed US benchmark session")
     session = benchmark.index[-1].date()
     cutoff = session_close(session)
-    u = cfg["universe"]
+    index_flags = _index_breadth(source, benchmark, cfg["regime"]["index_sma_days"], progress)
+    index_coverage = [
+        f"{name} data unavailable for {session}"
+        for name, above in index_flags.items()
+        if above is None
+    ]
+    breadth = (
+        None
+        if index_coverage
+        else sum(flag is True for flag in index_flags.values()) / len(index_flags)
+    )
+    # Without full breadth the S&P 500 alone can still prove RISK_OFF.
+    state = regime(benchmark, breadth, cfg)
 
     def sample_progress() -> None:
         if progress:
             progress("Loading iGrowth+ sample", 0, 0)
 
-    sample_progress()
-    sample = source.sample(
-        u["sample_per_band"],
-        u["allow_micro_caps"],
-        session,
-        check_progress=sample_progress if progress else None,
-    )
-    if not sample:
-        raise DataError("The Finviz iGrowth+ sample is empty")
+    screening = tickers is None
+    sample = {}
+    if screening:
+        u = cfg["universe"]
+        sample_progress()
+        sample = source.sample(
+            u["sample_per_band"],
+            u["allow_micro_caps"],
+            session,
+            check_progress=sample_progress if progress else None,
+        )
+        if not sample:
+            raise DataError("The Finviz iGrowth+ sample is empty")
     requested = list(dict.fromkeys(tickers if tickers is not None else sample))
-    symbols = list(dict.fromkeys([*sample, *requested]))
     coverage: list[str] = []
     stock_data: dict[str, _Stock] = {}
     rows: dict[str, PlusResult] = {}
-    for i, ticker in enumerate(symbols):
+    for i, ticker in enumerate(requested):
         if progress:
             progress(
-                f"Checking iGrowth+ data for {ticker} ({i + 1} of {len(symbols)})", i, len(symbols)
+                f"Checking iGrowth+ data for {ticker} ({i + 1} of {len(requested)})",
+                i,
+                len(requested),
             )
         try:
             stock = _stock(source, ticker, benchmark, session, observed.date(), cutoff, cfg)
             stock_data[ticker] = stock
             rows[ticker] = stock.row
             if ticker in sample and any(r.code == "U-01_MISSING_DATA" for r in stock.row.universe):
-                coverage.append(f"{ticker}: point-in-time classification unavailable")
+                coverage.append(f"{ticker}: {stock.row.universe[0].reason}")
         except Exception as exc:
             logger.warning("iGrowth+ data unavailable", exc_info=True, extra={"ticker": ticker})
             rows[ticker] = PlusResult(ticker, error=str(exc))
             if ticker in sample:
                 coverage.append(f"{ticker}: data retrieval failed")
 
-    liquid = [stock_data[t] for t in sample if t in stock_data and stock_data[t].liquid]
-    breadth_flags = [s.metrics["above_sma200"] for s in liquid]
-    breadth = (
-        sum(breadth_flags) / len(liquid)
-        if liquid and not coverage and None not in breadth_flags
-        else None
-    )
-    state = regime(benchmark, breadth, cfg)
+    liquid = [stock for stock in stock_data.values() if stock.liquid]
     by_sector: dict[str, list[float]] = {}
-    for stock in liquid:
-        ret = stock.metrics["sector_return"]
-        if stock.row.sector and ret is not None:
-            by_sector.setdefault(stock.row.sector, []).append(ret)
+    if screening:
+        for stock in liquid:
+            ret = stock.metrics["sector_return"]
+            if stock.row.sector and ret is not None:
+                by_sector.setdefault(stock.row.sector, []).append(ret)
     sector_medians = {key: median(returns) for key, returns in by_sector.items()}
     eligible = []
     for stock in stock_data.values():
         if progress:
-            progress("Scoring and checking entry setups", len(symbols), len(symbols))
+            progress("Scoring and checking entry setups", len(requested), len(requested))
         if not stock.liquid or _has_failed(stock.row.knockouts):
             continue
-        if not coverage:
+        if screening and not coverage:
             _peer_metrics(stock, liquid, sector_medians, cfg)
-        stock.row.scorecard = score(stock.metrics, cfg)
-        _prepare_entries(stock, state, session, benchmark, cfg)
+        reaction = _reaction(stock, cfg)
+        if reaction is not None:
+            stock.metrics["earnings_reaction"] = reaction
+        stock.row.scorecard = score(
+            stock.metrics, cfg, yahoo=not source.use_sec, peer_ranks=screening
+        )
+        _prepare_entries(stock, state, session, benchmark, cfg, reaction)
         eligible.append(stock)
-    primaries = [
-        s.row for s in eligible if s.row.ticker in sample and s.row.scorecard.tier == "PRIMARY"
-    ]
+    primaries = [s.row for s in eligible if s.row.scorecard.tier == "PRIMARY"]
     primary_signal = any(row.signal and not row.entry_reasons for row in primaries)
     primary_unknown = bool(coverage) or any(
         any(code.endswith("_MISSING_DATA") for code in row.entry_reasons) for row in primaries
     )
     next_session = sessions(session + timedelta(days=1), session + timedelta(days=10))[0].date()
     if progress:
-        progress("Checking position sizes", len(symbols), len(symbols))
+        progress("Checking position sizes", len(requested), len(requested))
     fx = (
         _fx(source, session)
         if any(s.row.signal and not s.row.entry_reasons for s in eligible)
@@ -525,6 +604,9 @@ def run_plus(
                     else row.sizing.reason
                 )
         row.candidate = row.sizing is not None and row.sizing.shares > 0 and not row.entry_reasons
+        if row.timing and row.timing.phase == "ENTRY" and not row.candidate:
+            # ENTRY means a buy at the next opening: only a candidate can show it.
+            row.timing = replace(row.timing, phase="EXPIRED" if stale else "BLOCKED")
 
     def rank(row: PlusResult):
         card = row.scorecard
@@ -538,7 +620,7 @@ def run_plus(
 
     results = [rows[ticker] for ticker in requested]
     shortlist = []
-    if tickers is None:
+    if screening:
         results.sort(key=rank)
         shortlist = [
             row.ticker
@@ -564,11 +646,13 @@ def run_plus(
         cfg["scoring"]["weights_version"],
         state,
         breadth,
-        len(sample),
+        len(requested),
         len(liquid),
-        coverage,
+        [*coverage, *index_coverage],
         sample,
         results,
         shortlist,
         cutoff,
+        "sec" if source.use_sec else "yahoo",
+        index_flags,
     )

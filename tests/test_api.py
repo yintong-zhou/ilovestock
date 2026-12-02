@@ -144,24 +144,30 @@ def test_edgar_contact_from_settings_is_used_by_igrowth_plus(
     assert client.get("/api/config").json().get("sec_contact_email") == ""
     assert client.get("/api/strategies").json()["edgar_configured"] is False
     run_request = {**body, "profile": "improved"}
-    missing = client.post(f"/api/{route}", json=run_request)
-    assert missing.status_code == 422 and "Settings" in missing.json()["detail"]
     assert client.put("/api/config", json={"sec_contact_email": "invalid"}).status_code == 422
 
+    agents = []
+
     def offline_run(source, *_args, **_kwargs):
-        assert source.edgar.user_agent == "iLoveStock contact@example.org"
+        agents.append(source.edgar.user_agent if source.edgar else None)
         return PlusRun(date(2026, 12, 2), "test", "UNKNOWN", None, 0, 0, [], {}, [], [])
 
     monkeypatch.setattr("ilovestock.api.app.run_plus", offline_run)
+    assert client.post(f"/api/{route}", json=run_request).status_code == 200
     saved = client.put("/api/config", json={"sec_contact_email": " contact@example.org "})
     assert saved.status_code == 200 and saved.json()["sec_contact_email"] == "contact@example.org"
     assert cfgmod.load(tmp_path / "config.toml").sec_contact_email == "contact@example.org"
     assert client.get("/api/strategies").json()["edgar_configured"] is True
+    assert client.post(f"/api/{route}", json=run_request).status_code == 200
+    client.put("/api/config", json={"plus_use_sec": True}).raise_for_status()
     run = client.post(f"/api/{route}", json=run_request)
     assert run.status_code == 200, run.text
     assert run.json()["profile"] == "improved"
+    assert agents == [None, None, "iLoveStock contact@example.org"]
     client.put("/api/config", json={"sec_contact_email": ""}).raise_for_status()
     assert client.get("/api/strategies").json()["edgar_configured"] is False
+    missing = client.post(f"/api/{route}", json=run_request)
+    assert missing.status_code == 422 and "Settings" in missing.json()["detail"]
 
 
 def test_legacy_baseline_is_equivalent_to_picking_with_yoy(client):

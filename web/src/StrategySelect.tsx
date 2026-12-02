@@ -23,9 +23,14 @@ export function StrategySelect({
   busy: boolean
 }) {
   const labels = settings?.profiles ?? profileLabels
-  const hint = profile === 'improved' && settings?.edgar_configured === false
-    ? 'Add your SEC EDGAR contact email in Settings to use iGrowth+.'
-    : undefined
+  let hint: string | undefined
+  if (profile === 'improved' && settings) {
+    hint = settings.plus_use_sec
+      ? settings.edgar_configured
+        ? 'Fundamentals from SEC EDGAR filings.'
+        : 'Add a contact email in Settings to use SEC EDGAR.'
+      : 'Fundamentals from Yahoo Finance.'
+  }
   return (
     <Field label="Strategy" hint={hint}>
       <Dropdown

@@ -53,6 +53,7 @@ max_candidates_large = 200  # with large and giant caps (--include-large)
 # If every proxy fails, the request goes direct: Finviz/Yahoo then see your IP.
 proxies = []             # e.g. ["http://user:pass@host:8080"]
 sec_contact_email = ""  # iGrowth+ uses this to identify SEC EDGAR requests
+plus_use_sec = false    # opt in to iGrowth+ analysis with SEC EDGAR filings
 """
 DEFAULTS: dict[str, dict] = tomllib.loads(TEMPLATE)
 
@@ -82,6 +83,7 @@ class Config:
     max_candidates_large: int
     proxies: tuple[str, ...] = ()
     sec_contact_email: str = ""
+    plus_use_sec: bool = False
 
     def __post_init__(self):
         if not isinstance(self.proxies, list | tuple) or not all(
@@ -107,6 +109,8 @@ class Config:
             v = getattr(self, f.name)
             if f.type is str:
                 ok = isinstance(v, str)
+            elif f.type is bool:
+                ok = type(v) is bool
             else:  # NaN/inf would slip past every range check below
                 ok = type(v) in (int, float) and math.isfinite(v)
             if not ok:
@@ -197,6 +201,8 @@ def _toml(value) -> str:
     """A JSON string is a valid TOML basic string: quotes and backslashes stay escaped."""
     if isinstance(value, str):
         return json.dumps(value)
+    if isinstance(value, bool):
+        return "true" if value else "false"
     if isinstance(value, list | tuple):
         return "[" + ", ".join(_toml(v) for v in value) + "]"
     return repr(value)

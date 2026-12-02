@@ -8,6 +8,7 @@ import pandas as pd
 
 from ilovestock import indicators as ind
 from ilovestock.market_calendar import last_week_session
+from ilovestock.plus_score import CriterionStatus, ScoredCriterion
 
 
 @dataclass(frozen=True)
@@ -34,6 +35,13 @@ class Signal:
 
 
 @dataclass(frozen=True)
+class EarningsReaction:
+    opening_gap_pct: float | None = None
+    volume_multiple: float | None = None
+    signal: Signal | None = None
+
+
+@dataclass(frozen=True)
 class Sizing:
     entry: float | None
     max_entry: float | None
@@ -44,6 +52,18 @@ class Sizing:
     risk_eur: float = 0.0
     value_eur: float = 0.0
     reason: str | None = None
+
+
+@dataclass(frozen=True)
+class Timing:
+    score: float
+    phase: str
+    missing_points: int
+    criteria: list[ScoredCriterion]
+
+
+# A setup within this distance below its pivot is worth watching.
+NEAR_PIVOT_PCT = 0.05
 
 
 def _number(value: float | None) -> float | None:
@@ -79,14 +99,21 @@ def average_true_range(daily: pd.DataFrame, days: int) -> pd.Series:
     return result
 
 
+def index_vs_sma(benchmark: pd.Series, days: int) -> int | None:
+    close, average = _lag(benchmark), _lag(ind.sma(benchmark, days))
+    if not _valid_prices(close, average):
+        return None
+    return int(close > average) - int(close < average)
+
+
 def regime(benchmark: pd.Series, breadth: float | None, cfg: dict) -> str:
     settings = cfg["regime"]
-    close, average = _lag(benchmark), _lag(ind.sma(benchmark, settings["index_sma_days"]))
-    if not _valid_prices(close, average):
+    trend = index_vs_sma(benchmark, settings["index_sma_days"])
+    if trend is None:
         return "MISSING_DATA"
-    if close < average:
+    if trend < 0:
         return "RISK_OFF"
-    if close == average:
+    if trend == 0:
         return "HALF"
     if _number(breadth) is None or not 0 <= breadth <= 1:
         return "MISSING_DATA"
@@ -290,29 +317,45 @@ def _breakout(
     )
 
 
-def _post_earnings(
-    daily: pd.DataFrame,
-    vol_avg: pd.Series,
-    reaction: date,
-    settings: dict,
-) -> Signal | None:
+def post_earnings_reaction(
+    daily: pd.DataFrame, cfg: dict, reaction: date
+) -> EarningsReaction | None:
+    """Assess price and volume from the first session that can react to the release."""
+    technical = cfg["technical"]
+    settings = technical["post_earnings"]
     pos = daily.index.get_indexer([pd.Timestamp(reaction)])[0]
-    if pos < 1 or len(daily) - 1 - pos > settings["max_days_after"]:
+    if pos < 0 or len(daily) - 1 - pos > settings["max_days_after"]:
         return None
+    volume_days = technical["volume_avg_days"]
+    recent_volume = daily["Volume"].iloc[max(0, pos - volume_days) : pos]
+    if len(recent_volume) < volume_days or not _valid_volumes(recent_volume):
+        return EarningsReaction()
     opening, high, low, close, volume = map(
         _number, daily.iloc[pos][["Open", "High", "Low", "Close", "Volume"]]
     )
-    previous_close, average = _number(daily["Close"].iloc[pos - 1]), _number(vol_avg.iloc[pos])
-    if not _valid_prices(opening, high, low, close, volume, previous_close, average):
-        return None
-    if high <= low or opening < previous_close * (1 + settings["min_gap_pct"]):
-        return None
-    if volume < settings["volume_multiple"] * average or close < (high + low) / 2:
-        return None
+    previous_close = _number(daily["Close"].iloc[pos - 1])
+    average = _number(recent_volume.mean())
     lows = daily["Low"].iloc[pos + 1 :]
-    if not (lows.gt(low) & lows.lt(math.inf)).fillna(False).all():
-        return None
-    return Signal("POST_EARNINGS", close, "earnings", low, close, daily.index[-1].date())
+    if (
+        not _valid_prices(opening, high, low, close, previous_close, average)
+        or volume is None
+        or volume < 0
+        or high < low
+        or not (lows.gt(0) & lows.lt(math.inf)).fillna(False).all()
+    ):
+        return EarningsReaction()
+    gap_pct = 100 * (opening / previous_close - 1)
+    volume_multiple = volume / average
+    signal = None
+    if (
+        high > low
+        and opening >= previous_close * (1 + settings["min_gap_pct"])
+        and volume >= settings["volume_multiple"] * average
+        and close >= (high + low) / 2
+        and lows.gt(low).all()
+    ):
+        signal = Signal("POST_EARNINGS", close, "earnings", low, close, daily.index[-1].date())
+    return EarningsReaction(gap_pct, volume_multiple, signal)
 
 
 def _follow_up(
@@ -349,18 +392,17 @@ def _follow_up(
     return replace(breakout, kind=kind, reference_low=low, signal_date=day.date())
 
 
-def entry_signal(daily: pd.DataFrame, cfg: dict, reaction: date | None = None) -> Signal | None:
+def entry_signal(
+    daily: pd.DataFrame, cfg: dict, reaction: EarningsReaction | None = None
+) -> Signal | None:
     """Find a setup at the last close using only that session and earlier bars."""
     if daily.empty:
         return None
+    if reaction is not None and reaction.signal is not None:
+        return reaction.signal
     technical = cfg["technical"]
     volume = daily["Volume"].where(daily["Volume"].ge(0) & daily["Volume"].lt(math.inf))
     vol_avg = volume.shift().rolling(technical["volume_avg_days"]).mean()
-    if reaction is not None:
-        earnings = _post_earnings(daily, vol_avg, reaction, technical["post_earnings"])
-        if earnings:
-            return earnings
-
     ratios = volume / vol_avg.where(vol_avg.gt(0))
     if _lag(ratios) is None:
         return None
@@ -383,6 +425,115 @@ def entry_signal(daily: pd.DataFrame, cfg: dict, reaction: date | None = None) -
             current if current and (follow_up is None or follow_up.kind != "RESTART") else follow_up
         )
     return current
+
+
+def entry_timing(
+    daily: pd.DataFrame,
+    m: dict,
+    cfg: dict,
+    regime_state: str,
+    earnings: str | None,
+    signal: Signal | None,
+) -> Timing:
+    """Grade how ripe the last close is for an entry. Informational: it never gates a candidate."""
+    technical = cfg["technical"]
+    criteria: list[ScoredCriterion] = []
+
+    def add(rule: str, maximum: int, points: int | None, values: dict, reason: str = ""):
+        if points is None:
+            status, points = CriterionStatus.MISSING, 0
+        elif points == maximum:
+            status = CriterionStatus.PASS
+        else:
+            status = CriterionStatus.FAIL if points == 0 else CriterionStatus.PARTIAL
+        criteria.append(ScoredCriterion(rule, status, points, maximum, values, reason))
+
+    add(
+        "T-01",
+        15,
+        {"FULL": 15, "HALF": 8, "RISK_OFF": 0}.get(regime_state),
+        {"regime": regime_state},
+    )
+
+    trend, above = m.get("trend_template"), m.get("above_sma200")
+    trend_points = (
+        20 if trend is True else 0 if above is False else 10 if trend is False and above else None
+    )
+    add("T-02", 20, trend_points, {"trend_template": trend, "above_sma200": above})
+
+    rs = m.get("rs_line_ok")
+    add("T-03", 15, None if rs is None else 15 * rs, {"rs_line_ok": rs})
+
+    price = _lag(daily["Close"]) if not daily.empty else None
+    chase = technical["max_chase_pct"]
+    pivot = None
+    if signal is not None:
+        pivot = signal.pivot
+    elif not daily.empty:
+        base = detect_base(daily, cfg)
+        if base is not None:
+            pivot = base.pivot
+        elif technical["pivot_fallback"] == "donchian_10w":
+            pivot = _number(_fallback(daily, technical)["upper"].iloc[-1])
+    distance = _number(price / pivot - 1) if _valid_prices(price, pivot) else None
+    in_zone = distance is not None and -NEAR_PIVOT_PCT <= distance <= chase
+    add(
+        "T-04",
+        25,
+        25 if signal and distance is not None else None if distance is None else 15 * in_zone,
+        {
+            "setup": signal.kind if signal else "NONE",
+            "pivot": pivot,
+            "distance_from_pivot": distance,
+        },
+        f"Entry zone: {NEAR_PIVOT_PCT:.0%} below to {chase:.0%} above the pivot.",
+    )
+
+    days = technical["volume_avg_days"]
+    volume = daily["Volume"] if not daily.empty else pd.Series(dtype=float)
+    prior = volume.iloc[-days - 1 : -1]
+    ratio = up_day = None
+    if len(prior) == days and _valid_volumes(volume.iloc[-days - 1 :]):
+        average, last = _number(prior.mean()), _number(volume.iloc[-1])
+        ratio = _number(last / average) if _valid_prices(average) else None
+        previous_close = _lag(daily["Close"], 1)
+        up_day = price > previous_close if _valid_prices(price, previous_close) else None
+    if signal is not None:
+        volume_points = 15
+    elif ratio is None or up_day is None:
+        volume_points = None
+    elif up_day and ratio >= technical["breakout_volume_multiple"]:
+        volume_points = 15
+    else:
+        volume_points = 8 if up_day and ratio >= 1 else 0
+    add(
+        "T-05",
+        15,
+        volume_points,
+        {"volume_ratio": ratio, "up_day": up_day},
+        "A confirmed setup, or an up day on above-average volume.",
+    )
+
+    earnings_points = 10 if earnings is None else 0 if earnings == "EARNINGS_BLACKOUT" else None
+    add("T-06", 10, earnings_points, {"earnings": earnings or "CLEAR"})
+
+    if regime_state == "MISSING_DATA" or above is None or distance is None:
+        phase = "MISSING_DATA"
+    elif regime_state == "RISK_OFF" or above is False:
+        phase = "AVOID"
+    elif earnings == "EARNINGS_BLACKOUT":
+        phase = "WAIT_EARNINGS"
+    elif signal is not None:
+        phase = "ENTRY"
+    elif distance > chase:
+        phase = "EXTENDED"
+    else:
+        phase = "WATCH" if in_zone else "EARLY"
+    missing = sum(c.max for c in criteria if c.status == CriterionStatus.MISSING)
+    maximum = sum(c.max for c in criteria)
+    points = sum(c.points for c in criteria)
+    value = round(100 * points / (maximum - missing), 1) if missing < maximum else 0.0
+    return Timing(value, phase, missing, criteria)
 
 
 def trade_size(

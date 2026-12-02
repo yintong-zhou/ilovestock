@@ -211,16 +211,17 @@ def create_app(
     strategy_path = (config_path or cfgmod.CONFIG_PATH).with_name("strategies.toml")
     runs_path = strategy_path.with_name("strategy-runs")
 
-    def improved_source(sec_user_agent: str) -> Sources:
+    def improved_source(cfg: cfgmod.Config, settings: StrategySettings, rules: dict) -> Sources:
         if plus_provider is not None:
             return plus_provider
         from ilovestock.providers.plus import PlusSources
 
-        if not sec_user_agent:
+        if cfg.plus_use_sec and not settings.sec_user_agent:
             raise cfgmod.ConfigError(
-                "To use iGrowth+, add your SEC EDGAR contact email in Settings."
+                "To use SEC EDGAR with iGrowth+, add your contact email in Settings."
             )
-        return PlusSources(sec_user_agent, DEFAULT_CACHE_DIR / "3q-plus")
+        agent = settings.sec_user_agent if cfg.plus_use_sec else ""
+        return PlusSources(agent, DEFAULT_CACHE_DIR / "3q-plus", rules=rules)
 
     def archive_strategy(payload: dict) -> None:
         try:
@@ -395,6 +396,7 @@ def create_app(
             "default_profile": default_profile,
             "profiles": LABELS,
             "edgar_configured": plus_provider is not None or bool(settings.sec_user_agent),
+            "plus_use_sec": cfg.plus_use_sec if cfg else False,
             "default_methods": default_methods,
         }
 
@@ -440,7 +442,7 @@ def create_app(
                     )
                 else:
                     improved = run_plus(
-                        improved_source(settings.sec_user_agent),
+                        improved_source(base_config, settings, parameters),
                         parameters,
                         tickers=tickers,
                         progress=progress,
@@ -495,7 +497,7 @@ def create_app(
                 methods = None
                 if profile == Profile.IMPROVED:
                     improved = run_plus(
-                        improved_source(settings.sec_user_agent),
+                        improved_source(base_config, settings, parameters),
                         parameters,
                         max_results=body.max,
                         progress=progress,

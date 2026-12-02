@@ -2,6 +2,7 @@ import { type FormEvent, useEffect, useState } from 'react'
 
 import { ApiError, api } from '../api'
 import { Button, Field, inputClass, Message, PageHeader, Panel } from '../components'
+import { Dropdown } from '../Dropdown'
 import type { AppConfig } from '../types'
 
 type NumKey = { [K in keyof AppConfig]: AppConfig[K] extends number ? K : never }[keyof AppConfig]
@@ -120,19 +121,28 @@ export default function Settings({ onApiError, onSaved }: {
   return (
     <>
       <PageHeader title="Settings">
-        Configure iGrowth Picking, the network, and the SEC EDGAR contact for iGrowth+.
+        Configure strategy defaults and network settings.
       </PageHeader>
       <PinForm onApiError={onApiError} />
       {cfg && (
         <form onSubmit={save}>
           <Panel title="iGrowth+">
             <div className={GRID}>
-              <Field label="SEC EDGAR contact email"
-                hint="iGrowth+ includes this email with requests to SEC EDGAR.">
-                <input className={inputClass} type="email" autoComplete="email" spellCheck={false}
-                  placeholder="you@example.com" value={cfg.sec_contact_email}
-                  onChange={(e) => setCfg({ ...cfg, sec_contact_email: e.target.value })} />
+              <Field label="Fundamentals source" hint="SEC EDGAR adds multi-quarter filing checks.">
+                <Dropdown
+                  value={cfg.plus_use_sec ? 'sec' : 'yahoo'}
+                  options={[{ value: 'yahoo', label: 'Yahoo Finance' }, { value: 'sec', label: 'SEC EDGAR' }]}
+                  onChange={(source) => setCfg({ ...cfg, plus_use_sec: source === 'sec' })}
+                />
               </Field>
+              {cfg.plus_use_sec && (
+                <Field label="SEC EDGAR contact email"
+                  hint="iGrowth+ includes this email with requests to SEC EDGAR.">
+                  <input className={inputClass} type="email" autoComplete="email" spellCheck={false}
+                    placeholder="you@example.com" value={cfg.sec_contact_email}
+                    onChange={(e) => setCfg({ ...cfg, sec_contact_email: e.target.value })} />
+                </Field>
+              )}
             </div>
           </Panel>
           {GROUPS.map((g) => (

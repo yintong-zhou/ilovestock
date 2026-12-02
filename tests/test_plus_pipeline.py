@@ -12,6 +12,7 @@ from ilovestock.strategy_config import load_strategies
 
 class FixtureSources:
     as_of = date(2026, 6, 12)
+    use_sec = True
 
     def sample(self, per_band, allow_micro, as_of, *, check_progress=None):
         return {"AAA": "small", "BBB": "mid"}
@@ -54,10 +55,7 @@ class FixtureSources:
             eps_fy1=5,
             eps_fy2=6,
             long_term_growth=0.25,
-            eps_beat=True,
-            revenue_beat=True,
             insider_net_buy=None,
-            report_period_end=date(2026, 3, 31),
             observed_at=cutoff,
         )
 
@@ -89,27 +87,56 @@ class FixtureSources:
         ]
 
 
-def test_analysis_and_scan_share_scoring_and_signal(tmp_path):
+def test_analysis_loads_only_requested_tickers_and_market_indexes(tmp_path):
     from ilovestock.plus import run_plus
+
+    class TrackedSources(FixtureSources):
+        def __init__(self):
+            self.histories = []
+            self.snapshots = []
+
+        def sample(self, *_args, **_kwargs):
+            pytest.fail("Analysis requested the Finviz stock sample")
+
+        def history(self, ticker):
+            self.histories.append(ticker)
+            daily = super().history(ticker)
+            if ticker in ("^DJI", "^IXIC"):
+                daily["Close"] = daily["Close"].iloc[::-1].to_numpy()
+            return daily
+
+        def snapshot(self, ticker, as_of, **kwargs):
+            self.snapshots.append(ticker)
+            return super().snapshot(ticker, as_of, **kwargs)
 
     settings = load_strategies(tmp_path / "strategies.toml")
     now = datetime.fromisoformat("2026-06-12T18:00:00-04:00")
-    source = FixtureSources()
-    scan = run_plus(source, settings.improved, now, max_results=1)
+    scan = run_plus(FixtureSources(), settings.improved, now, max_results=1)
+    source = TrackedSources()
     analysis = run_plus(source, settings.improved, now, tickers=["AAA"])
     row = analysis.results[0]
+    assert source.histories == ["^GSPC", "^DJI", "^IXIC", "AAA", "EURUSD=X"]
+    assert source.snapshots == ["AAA"]
+    assert analysis.sample == {} and analysis.universe_size == 1
+    assert analysis.indexes_above_sma == {
+        "S&P 500": True,
+        "Dow Jones": False,
+        "Nasdaq Composite": False,
+    }
+    assert analysis.breadth == pytest.approx(1 / 3)
+    assert analysis.regime == "HALF"
     assert scan.shortlist == ["AAA"]
-    assert row.scorecard == scan.results[0].scorecard
+    assert {"V-01", "M-01", "M-05"}.isdisjoint(rule.id for rule in row.scorecard.criteria)
     assert row.signal == scan.results[0].signal
     assert row.signal.kind == "BREAKOUT"
     assert row.candidate and row.sizing.shares > 0
     assert row.bars
     assert scan.regime == "FULL"
-    assert scan.liquid_count == 2  # knockout losers still count for breadth
+    assert scan.liquid_count == 2  # knockout losers still count as liquid
     assert scan.results[1].knockouts[-1].status == "FAIL"
 
 
-def test_unknown_constituent_blocks_full_breadth(tmp_path):
+def test_screening_coverage_error_does_not_change_index_regime(tmp_path):
     from ilovestock.plus import run_plus
 
     class BrokenData(FixtureSources):
@@ -122,10 +149,28 @@ def test_unknown_constituent_blocks_full_breadth(tmp_path):
     scan = run_plus(
         BrokenData(), settings.improved, datetime.fromisoformat("2026-06-12T18:00:00-04:00")
     )
-    assert scan.breadth is None
-    assert scan.regime == "MISSING_DATA"
-    assert not scan.results[0].candidate
+    assert scan.breadth == 1
+    assert scan.regime == "FULL"
     assert scan.coverage_errors[0].startswith("BBB")
+
+
+def test_stale_index_bar_blocks_entry_even_if_stock_data_is_complete(tmp_path):
+    from ilovestock.plus import run_plus
+
+    class StaleIndex(FixtureSources):
+        def history(self, ticker):
+            daily = super().history(ticker)
+            return daily.iloc[:-1] if ticker == "^DJI" else daily
+
+    cfg = load_strategies(tmp_path / "strategies.toml").improved
+    run = run_plus(
+        StaleIndex(), cfg, datetime.fromisoformat("2026-06-12T18:00:00-04:00"), tickers=["AAA"]
+    )
+    assert run.indexes_above_sma["Dow Jones"] is None
+    assert run.regime == "MISSING_DATA"
+    assert run.results[0].signal.kind == "BREAKOUT"
+    assert "REGIME_MISSING_DATA" in run.results[0].entry_reasons
+    assert not run.results[0].candidate
 
 
 def test_api_serves_and_archives_the_same_strategy_in_both_flows(tmp_path, monkeypatch):
@@ -146,8 +191,13 @@ def test_api_serves_and_archives_the_same_strategy_in_both_flows(tmp_path, monke
     response = client.post("/api/analyze", json={"profile": "improved", "tickers": ["AAA"]})
     assert response.status_code == 200, response.text
     row = response.json()["improved"]["results"][0]
-    assert row["scorecard"] == screen["improved"]["results"][0]["scorecard"]
+    assert response.json()["improved"]["sample"] == {}
+    assert (
+        response.json()["improved"]["indexes_above_sma"] == screen["improved"]["indexes_above_sma"]
+    )
     assert row["sizing"]["shares"] > 0
+    assert row["timing"]["phase"] == "ENTRY"
+    assert [c["id"] for c in row["timing"]["criteria"]][0] == "T-01"
     assert len(list((tmp_path / "strategy-runs").glob("*improved*.json"))) == 2
     (saved,) = client.get("/api/history/archived").json()
     assert (saved["ticker"], saved["profile"], saved["outcome"]) == (
@@ -179,6 +229,7 @@ def test_opening_already_passed_blocks_the_candidate(tmp_path):
     run = run_plus(FixtureSources(), cfg, datetime.fromisoformat("2026-06-15T10:00:00-04:00"))
     assert not run.results[0].candidate
     assert "SIGNAL_OPEN_ALREADY_PASSED" in run.results[0].entry_reasons
+    assert run.results[0].timing.phase == "EXPIRED"
 
 
 def test_missing_market_cap_excludes_one_stock_without_blocking_others(tmp_path):
@@ -198,19 +249,56 @@ def test_missing_market_cap_excludes_one_stock_without_blocking_others(tmp_path)
     assert any(r.code == "U-04_MISSING_DATA" for r in run.results[1].universe)
 
 
-def test_earnings_surprise_from_an_unfiled_quarter_is_missing(tmp_path):
+@pytest.mark.parametrize(
+    ("release", "after_close", "volume_multiple", "status"),
+    [
+        (date(2026, 6, 11), True, 2.2, "PASS"),
+        (date(2026, 6, 12), False, 2.2, "PASS"),
+        (date(2026, 6, 12), False, 1.8, "FAIL"),
+    ],
+)
+def test_score_uses_market_reaction_to_earnings_without_eps_estimate(
+    tmp_path, release, after_close, volume_multiple, status
+):
     from ilovestock.plus import run_plus
 
     class NewEarnings(FixtureSources):
         def snapshot(self, ticker, as_of, **options):
             meta = super().snapshot(ticker, as_of, **options)
-            meta.report_period_end = date(2026, 6, 30)
+            meta.last_earnings = release
+            meta.last_earnings_after_close = after_close
             return meta
 
+        def history(self, ticker):
+            daily = super().history(ticker)
+            if ticker == "AAA":
+                opening = daily["Close"].iloc[-2] * 1.05
+                day = daily.index[-1]
+                daily.loc[day, ["Open", "High", "Low", "Close"]] = [
+                    opening,
+                    opening + 0.6,
+                    opening - 0.1,
+                    opening + 0.5,
+                ]
+                daily.loc[day, "Volume"] = int(250_000 * volume_multiple)
+            return daily
+
     cfg = load_strategies(tmp_path / "strategies.toml").improved
-    run = run_plus(NewEarnings(), cfg, datetime.fromisoformat("2026-06-12T18:00:00-04:00"))
-    rule = next(r for r in run.results[0].scorecard.criteria if r.id == "G-05")
-    assert rule.status == "MISSING_DATA"
+    run = run_plus(
+        NewEarnings(), cfg, datetime.fromisoformat("2026-06-12T18:00:00-04:00"), tickers=["AAA"]
+    )
+    row = run.results[0]
+    rules = {rule.id: rule for rule in row.scorecard.criteria}
+    assert "G-05" not in rules
+    if status == "PASS":
+        reaction = rules["M-06"]
+        assert (reaction.status, reaction.points) == ("PASS", 3)
+        assert reaction.values == pytest.approx(
+            {"opening_gap_pct": 5, "volume_multiple": volume_multiple}
+        )
+    else:  # a bonus: a missed reaction scores like a stock with no recent report
+        assert "M-06" not in rules
+    assert (row.signal is not None and row.signal.kind == "POST_EARNINGS") == (status == "PASS")
 
 
 def test_fx_can_be_newer_than_previous_equity_session():
@@ -274,6 +362,84 @@ def test_signal_does_not_use_a_snapshot_after_its_close(tmp_path):
     assert any(r.code == "U-01_MISSING_DATA" for r in run.results[0].universe)
 
 
+@pytest.mark.parametrize("run_time", ["2026-06-12 18:00", "2026-06-15 08:00"])
+def test_yahoo_mode_scores_the_latest_session_with_a_fresh_snapshot(
+    tmp_path, monkeypatch, run_time
+):
+    from ilovestock.plus import run_plus
+    from ilovestock.providers.plus import PlusSources
+
+    now = pd.Timestamp(run_time, tz="America/New_York")
+
+    class Ticker:
+        info = {
+            "quoteType": "EQUITY",
+            "exchange": "NMS",
+            "sector": "Industrials",
+            "industry": "Equipment",
+            "marketCap": 1e9,
+            "financialCurrency": "USD",
+            "returnOnEquity": 0.25,
+            "enterpriseToRevenue": 2,
+            "totalDebt": 100e6,
+            "totalCash": 120e6,
+            "ebitda": 50e6,
+            "operatingCashflow": 80e6,
+            "freeCashflow": 60e6,
+            "heldPercentInsiders": 0.1,
+            "heldPercentInstitutions": 0.6,
+        }
+        calendar = {"Earnings Date": [date(2026, 7, 27)]}
+        # Row names as in the recorded tests/fixtures/HZO_income.csv.
+        quarterly_income_stmt = pd.DataFrame(
+            {"2026-03-31": [125e6, 1.2, 20.2e6], "2025-03-31": [100e6, 0.9, 20e6]},
+            index=["Total Revenue", "Diluted EPS", "Diluted Average Shares"],
+        )
+        _analysis = SimpleNamespace(
+            _earnings_trend=[
+                {
+                    "period": period,
+                    "endDate": f"{year}-12-31",
+                    "epsTrend": {"current": {"raw": 5}, "60daysAgo": {"raw": 4}},
+                }
+                for period, year in (("0y", 2026), ("+1y", 2027))
+            ]
+        )
+
+        def get_earnings_estimate(self):
+            return pd.DataFrame({"avg": [5, 6], "numberOfAnalysts": [5, 5]}, index=["0y", "+1y"])
+
+        def get_earnings_dates(self, **_):
+            return pd.DataFrame()
+
+    def unexpected(*_args, **_kwargs):
+        pytest.fail("Yahoo mode tried to fetch filings or a Finviz quote")
+
+    monkeypatch.setattr("ilovestock.providers.plus._now", lambda: now)
+    monkeypatch.setattr("ilovestock.providers.plus.yf.Ticker", lambda _: Ticker())
+    monkeypatch.setattr("ilovestock.providers.plus.EdgarProvider", unexpected)
+    monkeypatch.setattr("ilovestock.providers.plus.finviz.get_stock", unexpected)
+    source = PlusSources("", tmp_path)
+    fixtures = FixtureSources()
+    monkeypatch.setattr(source, "sample", fixtures.sample)
+    monkeypatch.setattr(source, "history", fixtures.history)
+    cfg = load_strategies(tmp_path / "strategies.toml").improved
+
+    run = run_plus(source, cfg, now.to_pydatetime(), tickers=["AAA"])
+    row = run.results[0]
+    assert run.as_of == fixtures.as_of
+    assert run.coverage_errors == []
+    assert row.snapshot_observed_at == now
+    assert {rule.code: rule.status for rule in row.universe}["U-01"] == "PASS"
+    assert all(rule.status in ("PASS", "NOT_APPLICABLE") for rule in row.universe)
+    assert row.market_cap == 1e9
+    assert (row.knockouts[-1].code, row.knockouts[-1].status) == ("KO-03", "PASS")
+    rules = {rule.id: rule.status for rule in row.scorecard.criteria}
+    assert (rules["G-01"], rules["G-02"], rules["Q-06"]) == ("PASS",) * 3
+    assert row.scorecard.tier in ("PRIMARY", "SECONDARY")
+    assert row.signal.kind == "BREAKOUT"
+
+
 @pytest.mark.parametrize("min_peers, expected", [(2, "MISSING_DATA"), (3, "PASS")])
 def test_unclassified_stock_uses_market_rank_only_if_sector_cannot_change_peers(
     tmp_path, min_peers, expected
@@ -310,3 +476,124 @@ def test_close_above_chase_limit_keeps_next_open_pending(tmp_path, monkeypatch):
     assert row.price > row.sizing.max_entry
     assert "SKIPPED_CHASE" not in row.entry_reasons
     assert row.candidate and row.sizing.entry == row.sizing.max_entry
+
+
+NOW = datetime.fromisoformat("2026-06-12T18:00:00-04:00")
+
+
+class YahooSources(FixtureSources):
+    use_sec = False
+    financials = {
+        "market_cap": 2e9,
+        "revenue_latest": 130e6,
+        "revenue_year_ago": 100e6,
+        "roe": 0.2,
+        "ev_sales": 3,
+        "cash": 5e8,
+        "debt": 1e8,
+        "ebitda": 2e8,
+        "cfo": 1.5e8,
+        "fcf": 1e8,
+        "eps_latest": 1.2,
+        "eps_year_ago": 0.9,
+        "shares_latest": 101e6,
+        "shares_year_ago": 100e6,
+    }
+
+    def snapshot(self, ticker, as_of, **options):
+        meta = super().snapshot(ticker, as_of, **options)
+        meta.yahoo_financials = dict(self.financials)
+        meta.quarter_end, meta.year_ago_quarter_end = date(2026, 3, 31), date(2025, 3, 31)
+        return meta
+
+    def quarters(self, ticker, cutoff):
+        pytest.fail("Yahoo mode read SEC quarters")
+
+
+def test_yahoo_mode_checks_eps_growth_and_dilution(tmp_path):
+    from ilovestock.plus import run_plus
+
+    cfg = load_strategies(tmp_path / "strategies.toml").improved
+    row = run_plus(YahooSources(), cfg, NOW, tickers=["AAA"]).results[0]
+    rules = {rule.id: rule for rule in row.scorecard.criteria}
+    assert rules["G-02"].values == {"eps_growth_latest": pytest.approx(1 / 3)}
+    assert (rules["G-02"].status, rules["Q-06"].status) == ("PASS", "PASS")
+    assert (row.knockouts[-1].code, row.knockouts[-1].status) == ("KO-03", "PASS")
+
+
+@pytest.mark.parametrize(
+    ("split", "shares", "code", "status"),
+    [(True, 101e6, "KO-03_MISSING_DATA", "MISSING_DATA"), (False, 115e6, "KO-03", "FAIL")],
+)
+def test_yahoo_dilution_knockout_needs_split_free_shares(tmp_path, split, shares, code, status):
+    from ilovestock.plus import run_plus
+
+    class Diluted(YahooSources):
+        financials = {**YahooSources.financials, "shares_latest": shares}
+
+        def history(self, ticker):
+            daily = super().history(ticker)
+            if split and ticker == "AAA":
+                daily.loc[daily.index[-30], "Stock Splits"] = 2.0
+            return daily
+
+    cfg = load_strategies(tmp_path / "strategies.toml").improved
+    row = run_plus(Diluted(), cfg, NOW, tickers=["AAA"]).results[0]
+    assert (row.knockouts[-1].code, row.knockouts[-1].status) == (code, status)
+    assert row.scorecard is None
+
+
+def test_falling_sp500_is_risk_off_even_without_the_other_indexes(tmp_path):
+    from ilovestock.plus import run_plus
+
+    class Falling(FixtureSources):
+        def history(self, ticker):
+            daily = super().history(ticker)
+            if ticker == "^GSPC":
+                daily["Close"] = daily["Close"].iloc[::-1].to_numpy()
+            return daily.iloc[:-1] if ticker == "^DJI" else daily
+
+    cfg = load_strategies(tmp_path / "strategies.toml").improved
+    run = run_plus(Falling(), cfg, NOW, tickers=["AAA"])
+    assert run.indexes_above_sma["Dow Jones"] is None
+    assert run.regime == "RISK_OFF"
+
+
+def test_blocked_setup_is_not_shown_as_an_entry(tmp_path):
+    from ilovestock.plus import run_plus
+
+    class StaleCalendar(FixtureSources):
+        def snapshot(self, ticker, as_of, **options):
+            meta = super().snapshot(ticker, as_of, **options)
+            meta.next_earnings, meta.last_earnings = None, as_of - timedelta(days=130)
+            return meta
+
+    cfg = load_strategies(tmp_path / "strategies.toml").improved
+    row = run_plus(StaleCalendar(), cfg, NOW, tickers=["AAA"]).results[0]
+    assert row.signal.kind == "BREAKOUT"
+    assert "EARNINGS_DATE_STALE" in row.entry_reasons and not row.candidate
+    assert row.timing.phase == "BLOCKED"
+
+
+@pytest.mark.parametrize(
+    ("period_end", "scored"), [(date(2026, 3, 31), True), (date(2025, 12, 31), False)]
+)
+def test_earnings_reaction_waits_until_the_score_has_the_reported_quarter(
+    tmp_path, period_end, scored
+):
+    from ilovestock.plus import _reaction, _Stock
+
+    daily = FixtureSources().history("AAA")
+    opening = daily["Close"].iloc[-2] * 1.05
+    daily.loc[daily.index[-1], ["Open", "High", "Low", "Close", "Volume"]] = [
+        opening,
+        opening + 0.6,
+        opening - 0.1,
+        opening + 0.5,
+        550_000,
+    ]
+    meta = SimpleNamespace(last_earnings=date(2026, 6, 11), last_earnings_after_close=True)
+    stock = _Stock(None, daily, {}, meta, True, period_end)
+    cfg = load_strategies(tmp_path / "strategies.toml").improved
+    reaction = _reaction(stock, cfg)
+    assert (reaction is not None and reaction.signal is not None) == scored

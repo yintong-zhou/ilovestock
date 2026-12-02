@@ -84,17 +84,20 @@ def _improved(
     path: Path,
     progress: ProgressFn,
     *,
+    use_sec: bool = False,
     tickers: list[str] | None = None,
     max_results: int = screener.DEFAULT_RESULTS,
 ) -> PlusRun:
     from ilovestock.providers.plus import PlusSources
 
-    if not sec_user_agent:
+    if use_sec and not sec_user_agent:
         raise cfgmod.ConfigError(
-            "To use iGrowth+, add your SEC EDGAR contact email in Settings "
+            "To use SEC EDGAR with iGrowth+, add your contact email in Settings "
             f'or set sec_user_agent in {path} to "iLoveStock YOUR_EMAIL".'
         )
-    source = PlusSources(sec_user_agent, DEFAULT_CACHE_DIR / "3q-plus")
+    source = PlusSources(
+        sec_user_agent if use_sec else "", DEFAULT_CACHE_DIR / "3q-plus", rules=parameters
+    )
     return run_plus(source, parameters, progress=progress, tickers=tickers, max_results=max_results)
 
 
@@ -210,6 +213,7 @@ def analyze(
                     parameters,
                     strategy_path,
                     progress,
+                    use_sec=base_config.plus_use_sec,
                     tickers=all_tickers,
                 )
         except (cfgmod.ConfigError, ValueError) as e:
@@ -294,6 +298,7 @@ def screen(
                     parameters,
                     strategy_path,
                     progress,
+                    use_sec=base_config.plus_use_sec,
                     max_results=max_results,
                 )
         except (cfgmod.ConfigError, ValueError) as e:

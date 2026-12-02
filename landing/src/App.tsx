@@ -305,7 +305,7 @@ function Ways() {
         <div className="max-w-[62ch] space-y-3">
           <p>Install iLoveStock from the repository. You need Python 3.11 or later and Node.js to build the web interface.</p>
           <p>
-            For iGrowth+, add a contact email to identify requests to SEC EDGAR.
+            iGrowth+ uses Yahoo Finance by default. You can enable SEC EDGAR in Settings.
             {' '}<a className="font-semibold text-navy underline underline-offset-4" href={`${REPO}#choose-a-strategy`}>Read the strategy setup</a>.
           </p>
         </div>
@@ -322,7 +322,7 @@ const LIMITS = [
   ],
   [
     'Data can be wrong, late or missing',
-    'iLoveStock uses Finviz and Yahoo Finance. iGrowth+ also uses dated quarterly filings from SEC EDGAR. Each result identifies missing data.',
+    'iLoveStock uses Finviz and Yahoo Finance. iGrowth+ can also use quarterly filings from SEC EDGAR. Each result identifies missing data.',
   ],
   [
     'Scraping may break a site’s terms',

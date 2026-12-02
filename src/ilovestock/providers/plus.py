@@ -5,7 +5,7 @@ import logging
 import re
 from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, time, timedelta
 from itertools import islice
 from pathlib import Path
 from threading import Lock
@@ -44,6 +44,9 @@ _US_EXCHANGES = {
 _EXCLUDED_TYPES = {"MUTUALFUND": "FUND", "ETF": "ETF", "FUND": "FUND"}
 _PERIODS = ("0y", "+1y")
 _REVISION_DAYS = (7, 30, 60, 90)
+# Covers 252 sessions and 52 completed weeks, and reaches the year-ago quarter that the
+# Yahoo split check needs even while the latest report is about five months old.
+_YAHOO_HISTORY_MONTHS = 18
 _SCREENER = "https://finviz.com/screener.ashx?v=111&f=geo_usa,cap_{}&o=-marketcap"
 
 
@@ -64,12 +67,12 @@ class Snapshot:
     eps_fy1: float | None = None
     eps_fy2: float | None = None
     long_term_growth: float | None = None
-    eps_beat: bool | None = None
-    revenue_beat: bool | None = None
     insider_net_buy: bool | None = None
-    report_period_end: date | None = None
     observed_at: datetime | None = None
     revision_trends: dict[int, tuple[float | None, float | None]] = field(default_factory=dict)
+    yahoo_financials: dict[str, float] = field(default_factory=dict)
+    quarter_end: date | None = None
+    year_ago_quarter_end: date | None = None
 
 
 def _now() -> pd.Timestamp:
@@ -135,7 +138,9 @@ def _load_snapshot(path: Path, as_of: date) -> Snapshot | None:
         if not _text(values.get("instrument_type")) or type(values.get("us_listing")) is not bool:
             return None
         values["observed_at"] = timestamp
-        for key in ("next_earnings", "last_earnings", "report_period_end"):
+        for key in ("eps_beat", "revenue_beat", "report_period_end"):
+            values.pop(key, None)  # Snapshots written before the post-earnings score.
+        for key in ("next_earnings", "last_earnings", "quarter_end", "year_ago_quarter_end"):
             values[key] = _date(values.get(key))
         values["revision_trends"] = {
             int(k): tuple(v) for k, v in values.get("revision_trends", {}).items()
@@ -176,6 +181,55 @@ def _percent(quote: dict, key: str, *, ownership: bool = True) -> float | None:
     if percent is None or (ownership and percent < 0) or (key == "Insider Own" and percent > 100):
         return None
     return percent / 100
+
+
+def _yahoo_financials(info: dict) -> dict[str, float]:
+    fields = {
+        "market_cap": "marketCap",
+        "roe": "returnOnEquity",
+        "ev_sales": "enterpriseToRevenue",
+    }
+    if info.get("financialCurrency") == "USD":
+        fields.update(
+            cash="totalCash",
+            debt="totalDebt",
+            ebitda="ebitda",
+            cfo="operatingCashflow",
+            fcf="freeCashflow",
+        )
+    return {
+        key: value for key, name in fields.items() if (value := _num(info.get(name))) is not None
+    }
+
+
+def _year_over_year(statement) -> tuple[dict[str, float], date | None, date | None]:
+    """Revenue, EPS and diluted shares: latest quarter and the same quarter a year earlier.
+
+    Also returns both quarter ends: the latest one ties an earnings reaction to the score.
+    """
+    if not isinstance(statement, pd.DataFrame) or statement.empty:
+        return {}, None, None
+    statement = statement.set_axis(pd.to_datetime(statement.columns, errors="coerce"), axis=1)
+    ends = sorted((end for end in statement.columns if not pd.isna(end)), reverse=True)
+    # 52/53-week fiscal years put the year-ago quarter between 364 and 371 days back.
+    prior = next((end for end in ends[1:] if 350 <= (ends[0] - end).days <= 380), None)
+    if prior is None:
+        return {}, ends[0].date() if ends else None, None
+    values = {}
+    for key, names in (
+        ("revenue", ("Total Revenue",)),
+        ("eps", ("Diluted EPS", "Basic EPS")),
+        ("shares", ("Diluted Average Shares", "Basic Average Shares")),
+    ):
+        for name in names:
+            latest, year_ago = (
+                _num(statement.at[name, end]) if name in statement.index else None
+                for end in (ends[0], prior)
+            )
+            if latest is not None and year_ago is not None:
+                values |= {f"{key}_latest": latest, f"{key}_year_ago": year_ago}
+                break
+    return values, ends[0].date(), prior.date()
 
 
 def _raw_number(item: dict, key: str) -> float | None:
@@ -226,7 +280,9 @@ def _estimates(ticker, estimates: pd.DataFrame, info: dict, as_of: date) -> tupl
     return averages[0], averages[1], growth, trend
 
 
-def _earnings_dates(events: pd.DataFrame, calendar: dict, observed: pd.Timestamp) -> tuple:
+def _earnings_dates(
+    events: pd.DataFrame, calendar: dict, observed: pd.Timestamp
+) -> tuple[date | None, date | None, bool | None]:
     upcoming = set()
     reported = []
     for timestamp, event in events.iterrows():
@@ -235,7 +291,7 @@ def _earnings_dates(events: pd.DataFrame, calendar: dict, observed: pd.Timestamp
         actual = _num(event.get("Reported EPS"))
         if timestamp.tzinfo is None:
             if actual is not None and timestamp.date() < observed.date():
-                reported.append((timestamp, None, actual, _num(event.get("EPS Estimate"))))
+                reported.append((timestamp, None))
             elif actual is None and timestamp.date() >= observed.date():
                 upcoming.add(timestamp.date())
             continue
@@ -248,29 +304,18 @@ def _earnings_dates(events: pd.DataFrame, calendar: dict, observed: pd.Timestamp
                 True
                 if close is not None and timestamp >= close
                 else False
-                if 0 < timestamp.hour < 9
+                if time(0) < timestamp.time() < time(9, 30)
                 else None
             )
-            reported.append((timestamp, after_close, actual, _num(event.get("EPS Estimate"))))
+            reported.append((timestamp, after_close))
     reported.sort(key=lambda row: (row[0].date(), row[0].time()))
-    last, after_close, actual, estimate = reported[-1] if reported else (None, None, None, None)
+    last, after_close = reported[-1] if reported else (None, None)
     last_date = last.date() if last is not None else None
     for item in calendar.get("Earnings Date") or []:
         announced = _date(item)
         if announced is not None and announced >= observed.date() and announced != last_date:
             upcoming.add(announced)
-    return min(upcoming, default=None), last_date, after_close, actual, estimate
-
-
-def _reported_period(history: pd.DataFrame, actual, estimate, last: date) -> date | None:
-    periods = [
-        _date(period)
-        for period, rec in history.iterrows()
-        if _num(rec.get("epsActual")) == actual and _num(rec.get("epsEstimate")) == estimate
-    ]
-    if len(periods) != 1 or periods[0] is None or not 0 < (last - periods[0]).days <= 120:
-        return None
-    return periods[0]
+    return min(upcoming, default=None), last_date, after_close
 
 
 def _scheduled_close(day: date) -> datetime | None:
@@ -283,10 +328,43 @@ def _last_closed_session(now: pd.Timestamp) -> date:
     return last_day if session_close(last_day) <= now else calendar[-2].date()
 
 
+def _history_months(rules: dict) -> int:
+    t = rules["technical"]
+    base = t["base"]
+    setup_days = t["pullback"]["window_days"] + max(
+        t["volume_avg_days"] + 1,
+        5 * (t["donchian_entry_weeks"] + 1),
+        base["max_lookback_days"] + base["prior_advance_max_days"] + base["atr_days"],
+    )
+    bars = max(
+        rules["universe"]["adv_days"] + 1,
+        rules["regime"]["index_sma_days"],
+        t["trend_long_days"] + t["trend_slope_days"],
+        t["trend_short_days"],
+        t["near_high_days"],
+        t["rs_lookback_days"] + 1,
+        t["sector_return_days"] + 1,
+        t["atr_days"] + 1,
+        2 * t["adx_period"],
+        setup_days,
+    )
+    # Allow a spare month for holiday sessions and the current incomplete week.
+    return max(_YAHOO_HISTORY_MONTHS, (bars + 19) // 20 + 1, (t["rs_line_sma_weeks"] + 3) // 4 + 1)
+
+
 class PlusSources:
-    def __init__(self, user_agent: str, cache_dir: Path):
+    def __init__(self, user_agent: str, cache_dir: Path, *, rules: dict | None = None):
         self.dir = cache_dir
-        self.edgar = EdgarProvider(user_agent, cache_dir / "edgar")
+        self.edgar = EdgarProvider(user_agent, cache_dir / "edgar") if user_agent else None
+        self._months = (
+            _history_months(rules)
+            if rules is not None and not self.use_sec
+            else _YAHOO_HISTORY_MONTHS
+        )
+
+    @property
+    def use_sec(self) -> bool:
+        return self.edgar is not None
 
     def sample(
         self,
@@ -320,7 +398,12 @@ class PlusSources:
         now = _now()
         close = _scheduled_close(now.date())
         intraday = "-open" if close is not None and now < close else ""
-        path = self.dir / "history" / f"{now:%Y-%m-%d}{intraday}_{symbol}.csv"
+        if self.use_sec:
+            window, history_dir = {"period": HISTORY_PERIOD}, "history"
+        else:
+            start = pd.Timestamp(now.date()) - pd.DateOffset(months=self._months)
+            window, history_dir = {"start": start.date().isoformat()}, f"history-{self._months}mo"
+        path = self.dir / history_dir / f"{now:%Y-%m-%d}{intraday}_{symbol}.csv"
         try:
             cached = pd.read_csv(path, index_col=0, parse_dates=True)
             if (
@@ -334,7 +417,7 @@ class PlusSources:
             pass
         quote = yf.Ticker(symbol)
         daily = proxies.call_yahoo(
-            lambda: quote.history(period=HISTORY_PERIOD, auto_adjust=False, actions=True),
+            lambda: quote.history(**window, auto_adjust=False, actions=True),
             pd.DataFrame(),
             ticker=ticker,
         )
@@ -356,14 +439,19 @@ class PlusSources:
         return daily
 
     def quarters(self, ticker: str, cutoff: date) -> list[Quarter]:
-        return self.edgar.quarters(ticker, cutoff)
+        return self.edgar.quarters(ticker, cutoff) if self.edgar else []
+
+    @property
+    def _snapshot_dir(self) -> Path:
+        # v2 adds the quarterly statement fields: older same-day files would hide them.
+        return self.dir / ("snapshots" if self.use_sec else "yahoo-snapshots-v2")
 
     def _vintage_dir(self, symbol: str, day: date) -> Path:
-        return self.dir / "snapshots" / day.isoformat() / symbol
+        return self._snapshot_dir / day.isoformat() / symbol
 
     def _cached_snapshot(self, symbol: str, day: date, cutoff: datetime) -> Snapshot | None:
         directory = self._vintage_dir(symbol, day)
-        legacy = self.dir / "snapshots" / f"{day}_{symbol}.json"
+        legacy = self._snapshot_dir / f"{day}_{symbol}.json"
         snapshots = (_load_snapshot(path, day) for path in (legacy, *directory.glob("*.json")))
         return max(
             (s for s in snapshots if s is not None and s.observed_at <= cutoff),
@@ -388,10 +476,10 @@ class PlusSources:
         return result, valid
 
     def snapshot(self, ticker: str, as_of: date, *, cutoff: datetime | None = None) -> Snapshot:
-        """Return the latest validated observation available by the equity signal close.
+        """Return quote data for the current run or a cached historical observation.
 
-        Raw dated access can also capture a live observation for future runs. Historical
-        requests and post-close evidence cannot seed the past with a present-day quote.
+        Yahoo live runs may use a quote observed after the last daily close.
+        SEC and historical evaluations keep the signal-close cutoff.
         """
         now = _now()
         symbol = _symbol(ticker)
@@ -421,6 +509,12 @@ class PlusSources:
                 latest, valid = self._capture_snapshot(ticker, symbol, now, current)
             except DataError:
                 return chosen or Snapshot()
+            if (
+                not self.use_sec
+                and latest.instrument_type is not None
+                and latest.us_listing is not None
+            ):
+                return latest
             if (
                 valid
                 and latest.observed_at is not None
@@ -455,24 +549,22 @@ class PlusSources:
             "instrument_type": instrument_type,
             "us_listing": listed,
         }
-        estimates = None
-        next_report = last = timing = period = beat = None
+        estimates = statement = None
+        next_report = last = timing = None
         finviz_quote = {}
         if instrument_type == "EQUITY" and listed:
-            finviz_quote = (
-                fetch("Finviz ownership", lambda: finviz.get_stock(ticker), yahoo=False) or {}
-            )
+            if self.use_sec:
+                finviz_quote = (
+                    fetch("Finviz ownership", lambda: finviz.get_stock(ticker), yahoo=False) or {}
+                )
+            else:
+                statement = fetch("Yahoo quarterly income", lambda: quote.quarterly_income_stmt)
             estimates = fetch("Yahoo estimates", quote.get_earnings_estimate)
             calendar = fetch("Yahoo calendar", lambda: quote.calendar) or {}
             events = fetch("Yahoo earnings dates", lambda: quote.get_earnings_dates(limit=8))
-            next_report, last, timing, actual, estimate = _earnings_dates(
+            next_report, last, timing = _earnings_dates(
                 events if events is not None else pd.DataFrame(), calendar, _now()
             )
-            if last is not None and actual is not None and estimate is not None:
-                report_history = fetch("Yahoo earnings history", quote.get_earnings_history)
-                if report_history is not None:
-                    period = _reported_period(report_history, actual, estimate, last)
-                    beat = actual > estimate if period is not None else None
 
         observed_at = _now().to_pydatetime()
         if observed_at.date() != as_of:
@@ -481,13 +573,22 @@ class PlusSources:
             quote, estimates if estimates is not None else pd.DataFrame(), info, as_of
         )
         revision1, revision2 = trend.get(60, (None, None))
+        quarterly, quarter_end, year_ago = _year_over_year(statement)
         result = Snapshot(
             **classification,
             next_earnings=next_report,
             last_earnings=last,
             last_earnings_after_close=timing,
-            insider_ownership=_percent(finviz_quote, "Insider Own"),
-            institutional_ownership=_percent(finviz_quote, "Inst Own"),
+            insider_ownership=(
+                _percent(finviz_quote, "Insider Own")
+                if self.use_sec
+                else _num(info.get("heldPercentInsiders"))
+            ),
+            institutional_ownership=(
+                _percent(finviz_quote, "Inst Own")
+                if self.use_sec
+                else _num(info.get("heldPercentInstitutions"))
+            ),
             institutional_change=_percent(finviz_quote, "Inst Trans", ownership=False),
             eps_fy1=eps1,
             eps_fy2=eps2,
@@ -495,8 +596,9 @@ class PlusSources:
             rev_fy1=revision1,
             rev_fy2=revision2,
             revision_trends=trend,
-            report_period_end=period,
-            eps_beat=beat,
             observed_at=observed_at,
+            yahoo_financials={} if self.use_sec else _yahoo_financials(info) | quarterly,
+            quarter_end=quarter_end,
+            year_ago_quarter_end=year_ago,
         )
         return result, healthy

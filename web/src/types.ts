@@ -15,6 +15,7 @@ export interface Strategies {
   default_profile: Profile
   profiles: Record<Profile, string>
   edgar_configured: boolean
+  plus_use_sec: boolean
   default_methods?: RunMethods | null
 }
 
@@ -40,6 +41,13 @@ export interface Scorecard {
     values: Record<string, MetricValue>
     reason: string
   }[]
+}
+
+export interface Timing {
+  score: number
+  phase: string
+  missing_points: number
+  criteria: Scorecard['criteria']
 }
 
 export interface Signal {
@@ -79,6 +87,7 @@ export interface PlusResult {
   rs_percentile: number | null
   base?: { type: number; pivot: number; start: string; end: string } | null
   signal: Signal | null
+  timing?: Timing | null
   sizing: Sizing | null
   entry_reasons: string[]
   candidate: boolean
@@ -88,6 +97,8 @@ export interface PlusResult {
 
 export interface PlusRun {
   as_of: string
+  fundamentals_source?: 'yahoo' | 'sec'
+  indexes_above_sma?: Record<string, boolean | null>
   weights_version: string
   regime: string
   breadth: number | null
@@ -261,4 +272,5 @@ export interface AppConfig extends RunMethods {
   max_candidates_large: number
   proxies: string[]
   sec_contact_email: string
+  plus_use_sec: boolean
 }

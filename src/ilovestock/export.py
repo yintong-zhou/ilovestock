@@ -194,6 +194,8 @@ def write_plus_reports(
         "Tier",
         "Score",
         "Signal",
+        "Timing",
+        "Timing score",
         "Max entry USD",
         "Stop USD",
         "Shares",
@@ -214,6 +216,8 @@ def write_plus_reports(
                 card.tier if card else None,
                 card.score if card else None,
                 row.signal.kind if row.signal else None,
+                row.timing.phase if row.timing else None,
+                row.timing.score if row.timing else None,
                 plan.max_entry if plan else None,
                 plan.stop if plan else None,
                 plan.shares if plan else None,
@@ -226,7 +230,8 @@ def write_plus_reports(
     notes = [
         NOTICE,
         f"iGrowth+ ({run.weights_version}), session {run.as_of}, regime {run.regime}",
-        "Sources: Yahoo Finance, Finviz, SEC EDGAR",
+        "Sources: Yahoo Finance, Finviz"
+        + (", SEC EDGAR" if run.fundamentals_source == "sec" else ""),
     ]
     for fmt in formats:
         path = run_dir / FORMATS[fmt]

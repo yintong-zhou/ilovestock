@@ -8,7 +8,16 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from ilovestock.plus_signals import Signal, detect_base, entry_signal, momentum, regime, trade_size
+from ilovestock.plus_signals import (
+    Signal,
+    detect_base,
+    entry_signal,
+    entry_timing,
+    momentum,
+    post_earnings_reaction,
+    regime,
+    trade_size,
+)
 
 
 @pytest.fixture
@@ -182,14 +191,13 @@ def test_post_earnings_requires_gap_volume_upper_half_and_intact_reaction_low(cf
     daily = bars([40] * 55 + [42, 42], [100] * 55 + [200, 80])
     daily.iloc[-1, daily.columns.get_loc("Low")] = 41.6
     reaction = daily.index[-2].date()
-    signal = entry_signal(daily, cfg, reaction)
+    signal = entry_signal(daily, cfg, post_earnings_reaction(daily, cfg, reaction))
     assert signal is not None and signal.kind == "POST_EARNINGS"
     assert (signal.reference_low, signal.chase_reference) == (41.5, 42)
     daily.iloc[-1, daily.columns.get_loc("Low")] = 41
-    disrupted = entry_signal(daily, cfg, reaction)
+    disrupted = entry_signal(daily, cfg, post_earnings_reaction(daily, cfg, reaction))
     assert disrupted is None or disrupted.kind != "POST_EARNINGS"
-    future = entry_signal(daily, cfg, reaction + timedelta(days=10))
-    assert future is None or future.kind != "POST_EARNINGS"
+    assert post_earnings_reaction(daily, cfg, reaction + timedelta(days=10)) is None
 
 
 @pytest.mark.parametrize(("field", "value"), [("Open", 41), ("Volume", 199), ("Close", 41.9)])
@@ -197,7 +205,7 @@ def test_post_earnings_rejects_reaction_missing_a_required_confirmation(cfg, fie
     daily = bars([40] * 55 + [42], [100] * 55 + [200])
     reaction = daily.index[-1]
     daily.loc[reaction, field] = value
-    signal = entry_signal(daily, cfg, reaction.date())
+    signal = entry_signal(daily, cfg, post_earnings_reaction(daily, cfg, reaction.date()))
     assert signal is None or signal.kind != "POST_EARNINGS"
 
 
@@ -270,3 +278,45 @@ def test_sizing_respects_liquidity_and_biotech_gap(cfg):
     assert (liquid.shares, liquid.binding_constraint) == (25, "gap")
     thin = trade_size(signal, 50, 2, 20_000, 1_000_000_000, "Biotechnology", 1, cfg)
     assert (thin.shares, thin.binding_constraint) == (4, "liquidity")
+
+
+STRONG = {"trend_template": True, "above_sma200": True, "rs_line_ok": True}
+
+
+@pytest.mark.parametrize(
+    ("last", "volume", "metrics", "earnings", "phase", "pivot_points"),
+    [
+        (41, 150, STRONG, None, "ENTRY", 25),
+        (43, 150, STRONG, None, "EXTENDED", 0),
+        (40, 100, STRONG, None, "WATCH", 15),
+        (36, 100, STRONG, None, "EARLY", 0),
+        (41, 150, {**STRONG, "above_sma200": False}, None, "AVOID", 25),
+        (41, 150, STRONG, "EARNINGS_BLACKOUT", "WAIT_EARNINGS", 25),
+    ],
+)
+def test_entry_timing_phases(cfg, last, volume, metrics, earnings, phase, pivot_points):
+    daily = bars([40] * 52 + [last], [100] * 52 + [volume])
+    timing = entry_timing(daily, metrics, cfg, "FULL", earnings, entry_signal(daily, cfg))
+    by_id = {c.id: c for c in timing.criteria}
+    assert timing.phase == phase
+    assert by_id["T-04"].points == pivot_points
+    assert by_id["T-04"].values["pivot"] == 40.5
+    assert sum(c.max for c in timing.criteria) == 100
+    if phase == "ENTRY":
+        assert timing.score == 100 and timing.missing_points == 0
+
+
+def test_entry_timing_marks_missing_inputs_as_missing_never_pass(cfg):
+    daily = bars([40] * 52 + [41], [100] * 52 + [150])
+    signal = entry_signal(daily, cfg)
+    timing = entry_timing(daily, {}, cfg, "FULL", "EARNINGS_CALENDAR_MISSING_DATA", signal)
+    statuses = {c.id: c.status for c in timing.criteria}
+    assert timing.phase == "MISSING_DATA"
+    assert timing.missing_points == 45
+    assert {statuses[r] for r in ("T-02", "T-03", "T-06")} == {"MISSING_DATA"}
+    short = bars([40, 41])
+    empty = entry_timing(short, STRONG, cfg, "MISSING_DATA", None, None)
+    assert empty.phase == "MISSING_DATA"
+    assert {c.status for c in empty.criteria if c.id in ("T-01", "T-04", "T-05")} == {
+        "MISSING_DATA"
+    }

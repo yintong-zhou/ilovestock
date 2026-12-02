@@ -51,7 +51,7 @@ sales_min = 0.20
 eps_min = 0.20
 
 [improved.scoring]
-weights_version = "1.0"
+weights_version = "1.1"
 tiers = {primary = 70, secondary = 55}
 max_missing_points = 20
 allow_secondary_when_primary_empty = true
@@ -93,7 +93,6 @@ G-01 = [8, 4]
 G-02 = [8, 6, 3]
 G-03 = [6, 3, 3]
 G-04 = [5, 3, 2]
-G-05 = [3, 2, 1]
 Q-01 = [6, 3]
 Q-02 = [5]
 Q-03 = [5]
@@ -110,6 +109,7 @@ M-02 = [5]
 M-03 = [4]
 M-04 = [3]
 M-05 = [2]
+M-06 = [3]
 
 [improved.regime]
 index_sma_days = 200
@@ -196,6 +196,10 @@ class StrategySettings:
         if not isinstance(overrides, dict):
             raise ConfigError(f"Invalid strategy setting: {profile}")
         _merge(values, overrides, f"{profile}.")
+        if values["scoring"]["weights_version"] == "1.0":
+            values["scoring"]["weights_version"] = _DEFAULT_VALUES[profile]["scoring"][
+                "weights_version"
+            ]
         _validate_method(values)
         _validate_improved(values)
         return values
@@ -207,6 +211,12 @@ class StrategySettings:
 
 def _merge(defaults: dict, settings: dict, parent: str = "") -> None:
     for key, value in settings.items():
+        if parent == "improved.scoring.points." and key == "G-05":
+            # Preserve the configured weight when loading pre-1.1 strategy files.
+            if "M-06" in settings:
+                continue
+            if isinstance(value, list) and len(value) == 3:
+                key, value = "M-06", value[:1]
         name = f"{parent}{key}"
         if key not in defaults:
             raise ConfigError(f"Unknown strategy setting: {name}")
@@ -280,8 +290,7 @@ def _validate_improved(improved: dict) -> None:
         or not 0 <= scoring["max_missing_points"] < 100
         or any(any(x <= 0 for x in weight) for weight in scoring["points"].values())
         or any(
-            sum(scoring["points"][key][1:]) != scoring["points"][key][0]
-            for key in ("G-03", "G-04", "G-05")
+            sum(scoring["points"][key][1:]) != scoring["points"][key][0] for key in ("G-03", "G-04")
         )
     ):
         raise ConfigError("Invalid iGrowth+ score weights or missing-data limit")

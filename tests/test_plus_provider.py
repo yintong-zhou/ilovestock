@@ -1,3 +1,4 @@
+import json
 from datetime import date
 from types import SimpleNamespace
 
@@ -30,8 +31,19 @@ def test_sample_uses_cap_buckets_and_reuses_closed_session(tmp_path, monkeypatch
         source.sample(2, True, session)
 
 
-def test_history_preserves_split_events_and_drops_incomplete_session(tmp_path, monkeypatch):
+@pytest.mark.parametrize(
+    ("agent", "rs_lookback_days", "window"),
+    [
+        ("", 252, {"start": "2024-12-09"}),
+        ("", 390, {"start": "2024-09-09"}),
+        ("iLoveStock dev@example.com", 252, {"period": "2y"}),
+    ],
+)
+def test_history_preserves_split_events_and_drops_incomplete_session(
+    tmp_path, monkeypatch, agent, rs_lookback_days, window
+):
     from ilovestock.providers.plus import PlusSources
+    from ilovestock.strategy_config import load_strategies
 
     now = pd.Timestamp("2026-06-09 15:00:00", tz="America/New_York")
     monkeypatch.setattr("ilovestock.providers.plus._now", lambda: now)
@@ -39,8 +51,9 @@ def test_history_preserves_split_events_and_drops_incomplete_session(tmp_path, m
     class Ticker:
         history_metadata = {"currency": "USD"}
 
-        def history(self, *, period, auto_adjust, actions):
-            assert period == "2y" and auto_adjust is False and actions
+        def history(self, *, auto_adjust, actions, **kwargs):
+            assert kwargs == window
+            assert auto_adjust is False and actions
             return pd.DataFrame(
                 {
                     "Open": [98, 102],
@@ -55,7 +68,9 @@ def test_history_preserves_split_events_and_drops_incomplete_session(tmp_path, m
             )
 
     monkeypatch.setattr("ilovestock.providers.plus.yf.Ticker", lambda _: Ticker())
-    daily = PlusSources("iLoveStock dev@example.com", tmp_path).history("TES.T")
+    rules = load_strategies(tmp_path / "strategies.toml").improved
+    rules["technical"]["rs_lookback_days"] = rs_lookback_days
+    daily = PlusSources(agent, tmp_path, rules=rules).history("TES.T")
     assert daily["Close"].tolist() == [100]
     assert daily["Stock Splits"].tolist() == [2]
     assert daily.index.tolist() == [pd.Timestamp("2026-06-08")]
@@ -89,8 +104,9 @@ def test_price_cache_rolls_at_scheduled_early_close_without_yahoo_close(tmp_path
     assert source.history("TEST")["Close"].tolist() == [100, 103]
 
 
+@pytest.mark.parametrize(("release_time", "after_close"), [("17:00", True), ("09:20", False)])
 def test_snapshot_is_date_bounded_and_only_uses_known_ownership_and_estimates(
-    tmp_path, monkeypatch
+    tmp_path, monkeypatch, release_time, after_close
 ):
     from ilovestock.providers.plus import PlusSources
 
@@ -138,14 +154,12 @@ def test_snapshot_is_date_bounded_and_only_uses_known_ownership_and_estimates(
             return pd.DataFrame(
                 {"Reported EPS": [1.01, float("nan")], "EPS Estimate": [1, 1.1]},
                 index=pd.DatetimeIndex(
-                    ["2026-05-01 17:00", "2026-06-10 08:00"], tz="America/New_York"
+                    [f"2026-05-01 {release_time}", "2026-06-10 08:00"], tz="America/New_York"
                 ),
             )
 
         def get_earnings_history(self):
-            return pd.DataFrame(
-                {"epsActual": [1.01], "epsEstimate": [1]}, index=pd.DatetimeIndex(["2026-03-31"])
-            )
+            pytest.fail("The earnings release date should not require an EPS comparison")
 
     monkeypatch.setattr("ilovestock.providers.plus.yf.Ticker", lambda _: Ticker())
     monkeypatch.setattr(
@@ -173,10 +187,12 @@ def test_snapshot_is_date_bounded_and_only_uses_known_ownership_and_estimates(
     assert live.revision_trends[60] == (pytest.approx(0.2), 0)
     assert live.next_earnings == date(2026, 6, 10)
     assert live.last_earnings == date(2026, 5, 1)
-    assert live.last_earnings_after_close is True
-    assert live.report_period_end == date(2026, 3, 31)
-    assert live.eps_beat is True and live.revenue_beat is None
+    assert live.last_earnings_after_close is after_close
 
+    path = next((tmp_path / "snapshots").rglob("*.json"))
+    cached = json.loads(path.read_text(encoding="utf-8"))
+    cached.update(eps_beat=True, revenue_beat=None, report_period_end="2026-03-31")
+    path.write_text(json.dumps(cached), encoding="utf-8")
     monkeypatch.setattr("ilovestock.providers.plus._now", lambda: now + pd.Timedelta(days=1))
     assert source.snapshot("TEST", now.date()) == live
     older = source.snapshot("TEST", date(2026, 5, 1))
@@ -271,8 +287,9 @@ def test_missing_or_unavailable_quote_can_reuse_only_previous_session(tmp_path, 
     assert too_old.observed_at is None and too_old.instrument_type is None
 
 
+@pytest.mark.parametrize("agent", ["", "iLoveStock dev@example.com"])
 def test_arbitrary_historical_cutoff_does_not_fetch_live_quotes(
-    tmp_path, dated_quotes, monkeypatch
+    tmp_path, dated_quotes, monkeypatch, agent
 ):
     from ilovestock.providers.plus import PlusSources
 
@@ -282,7 +299,7 @@ def test_arbitrary_historical_cutoff_does_not_fetch_live_quotes(
         pytest.fail("historic cutoff triggered a live quote fetch")
 
     monkeypatch.setattr("ilovestock.providers.plus.yf.Ticker", unexpected_quote)
-    source = PlusSources("iLoveStock dev@example.com", tmp_path)
+    source = PlusSources(agent, tmp_path)
     actual = source.snapshot("TEST", dated_quotes.now.date(), cutoff=at_ny("2026-06-12 16:00"))
     assert actual.observed_at is None
 
@@ -374,3 +391,23 @@ def test_observe_finviz_http_error_is_logged_not_hidden(tmp_path, monkeypatch, c
     monkeypatch.setattr("ilovestock.providers.finviz.get_stock", finviz_404)
     PlusSources("iLoveStock dev@example.com", tmp_path).snapshot("TEST", date(2026, 6, 9))
     assert "iGrowth+ Finviz ownership unavailable" in caplog.text
+
+
+def test_year_over_year_reads_the_recorded_yahoo_statement():
+    from conftest import FIX
+
+    from ilovestock.providers.plus import _year_over_year
+
+    statement = pd.read_csv(FIX / "HZO_income.csv", index_col=0)
+    values, latest, year_ago = _year_over_year(statement)
+    assert (latest, year_ago) == (date(2026, 6, 30), date(2025, 6, 30))
+    assert values == {
+        "revenue_latest": 611258000.0,
+        "revenue_year_ago": 657159000.0,
+        "eps_latest": 0.66,
+        "eps_year_ago": -2.42,
+        "shares_latest": 23157811.0,
+        "shares_year_ago": 21515092.0,
+    }
+    # Without the year-ago quarter only the latest quarter end is known.
+    assert _year_over_year(statement.iloc[:, :4]) == ({}, date(2026, 6, 30), None)

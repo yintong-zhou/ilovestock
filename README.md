@@ -102,26 +102,62 @@ The legacy `baseline_course` profile ID and old Analysis links open iGrowth Pick
 with YoY by default. These runs use the technical rules and settings of iGrowth
 Picking. Old `[baseline_course]` settings in `strategies.toml` have no effect.
 
-For iGrowth+, open **Settings**, enter your **SEC EDGAR contact email** under
-**iGrowth+**, and save. This identifies requests to the free SEC EDGAR service
-from the app and CLI. You can also set `sec_contact_email` under `[network]` in
-`~/.config/ilovestock/config.toml`. When the field is blank, the app uses any
-`sec_user_agent` already set in `strategies.toml`. The
-`ILOVESTOCK_SEC_USER_AGENT` environment variable takes precedence. Run
+iGrowth+ defaults to **Yahoo Finance** for fundamentals and starts with 18 months
+of daily prices. Longer custom indicator windows extend that history. With Yahoo,
+revenue growth, EPS growth and share dilution compare the latest quarter with the
+same quarter a year earlier. A stock split since that quarter makes EPS growth and
+dilution unknown, and unknown dilution excludes the stock. Margin trends,
+growth acceleration, the Rule of 40 and the reverse DCF need SEC EDGAR, so each
+scorecard shows how many of the 100 points it evaluated. Signals use completed
+daily bars, and the latest run can use Yahoo quote data observed after the close.
+
+To use the full quarterly scorecard, choose **SEC EDGAR** in **Settings → iGrowth+**,
+enter a contact email, and save. For the CLI, set `plus_use_sec = true` and
+`sec_contact_email` under `[network]` in `~/.config/ilovestock/config.toml`.
+With SEC EDGAR enabled, a blank email falls back to `sec_user_agent` in
+`strategies.toml`. The `ILOVESTOCK_SEC_USER_AGENT` environment variable takes precedence
+over both contact settings. Run
 `ilovestock config strategies` to see the available TOML settings and defaults.
 `default_profile = "improved"` changes the default for new runs. Requests and
 commands with an explicit profile take precedence.
 
-iGrowth+ uses the same Finviz sample in both views. By default, it includes up to 25 US-listed
-companies per small, mid, large and mega cap band, ordered by market cap within
-each band. Breadth and ranks describe this sample. Its first run can take
-several minutes while prices and filings are cached. The scorecard lists
-unavailable fields and the reasons that block an entry. The evaluation uses quote
-metadata observed by the signal session's close. A first run after that close
-can collect observations for a later session and may report missing data for the
-current signal. Each result shows the timestamp used. SEC facts with a filing
-date only are eligible from the next session. Coverage varies across companies,
-especially for diluted shares, debt, cash and analyst estimates.
+iGrowth+ checks the S&P 500, Dow Jones Industrial Average and Nasdaq Composite
+against their moving averages on the same completed session to determine the
+market regime. The S&P 500 also serves as the reference for relative strength.
+With the default settings, a close below the S&P 500's 200-day SMA triggers
+risk-off, even when another index is unavailable. A close above that SMA plus
+confirmation from at least one other index triggers the full regime.
+
+Analysis evaluates the requested tickers and uses the scorecard criteria that
+can be computed for each stock. It leaves out the criteria ranked against the
+Screener sample (V-01 valuation, M-01 relative strength, M-05 sector), so the
+Screener can give the same stock a different score and tier. Screener uses a
+Finviz sample for stock rankings.
+By default, the sample includes up to 25 US-listed companies in each of the
+small, mid, large and mega cap bands, ordered by market cap. The scorecard lists
+unavailable fields and the reasons that block an entry. Each result shows the
+quote observation timestamp used. SEC EDGAR mode requires a quote observed by
+the signal session's close and eight consecutive available quarters by default.
+SEC facts with a filing date only are eligible from the next session.
+
+The scorecard awards up to three momentum points for a confirmed post-earnings
+reaction. By default, the first session after a release needs an opening gap
+of at least 4%, volume at least twice its 50-session average, and a close in
+the upper half of that day's range. The reaction low must hold during the
+three-session follow-up window. The points are a bonus: the criterion appears
+only when the reaction is confirmed, so a missed reaction scores like a stock
+with no recent release.
+
+Every stock that passes the liquidity and exclusion checks also gets an entry
+timing grade (0-100) and a phase. The grade combines market regime, price
+trend, relative strength line, position against the pivot, volume
+confirmation and the earnings window. The phases are `ENTRY` (a setup
+triggered at the last close and the stock is an entry candidate), `BLOCKED`
+(a setup triggered, but an entry rule blocks it), `EXPIRED` (that setup's next
+opening has passed), `WATCH` (within 5% below to `max_chase_pct`
+above the pivot), `EXTENDED`, `EARLY`, `WAIT_EARNINGS`, `AVOID` (risk-off
+market or below the 200-day SMA) and `MISSING_DATA`. The grade is
+informational and never changes the candidate decision.
 
 An iGrowth+ candidate is conditional on the next session's opening price and the
 displayed price limit. Size is indicative and uses the reference price, the

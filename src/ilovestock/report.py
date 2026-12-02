@@ -27,14 +27,28 @@ def _fmt(v: float | None) -> str:
 
 def print_plus(run: PlusRun, console: Console, *, detail: bool = False, scan: bool = False) -> None:
     breadth = f"{run.breadth:.1%}" if run.breadth is not None else "N/D"
+    breadth_label = "indexes above SMA" if run.indexes_above_sma else "breadth"
+    source = "Yahoo Finance" if run.fundamentals_source == "yahoo" else "SEC EDGAR"
     console.print(
-        f"iGrowth+ · {run.as_of} · {run.regime} · breadth {breadth} · "
+        f"iGrowth+ · {source} · {run.as_of} · {run.regime} · {breadth_label} {breadth} · "
         f"{run.liquid_count}/{run.universe_size} liquid · weights {run.weights_version}"
     )
+    if run.indexes_above_sma:
+        console.print(
+            " · ".join(
+                f"{name} {'N/D' if above is None else 'above SMA' if above else 'at or below SMA'}"
+                for name, above in run.indexes_above_sma.items()
+            )
+        )
     if run.coverage_errors:
         console.print(f"Coverage gaps: {escape(', '.join(run.coverage_errors))}")
+    if not scan and not run.sample:
+        console.print(
+            "Analysis leaves out the criteria ranked against the screener sample "
+            "(V-01, M-01, M-05), so the screener can score the same stock differently."
+        )
     table = Table()
-    for label in ("Ticker", "Tier", "Score", "Signal", "Shares", "Entry status"):
+    for label in ("Ticker", "Tier", "Score", "Signal", "Timing", "Shares", "Entry status"):
         table.add_column(label)
     selected = set(run.shortlist) if scan and not detail else None
     for row in run.results:
@@ -50,6 +64,7 @@ def print_plus(run: PlusRun, console: Console, *, detail: bool = False, scan: bo
             card.tier if card else "—",
             _fmt(card.score) if card else "—",
             row.signal.kind if row.signal else "—",
+            f"{row.timing.phase} {_fmt(row.timing.score)}" if row.timing else "—",
             str(row.sizing.shares) if row.sizing else "—",
             "CANDIDATE" if row.candidate else escape(row.error or ", ".join(reasons)),
         )
@@ -71,6 +86,15 @@ def print_plus(run: PlusRun, console: Console, *, detail: bool = False, scan: bo
                         f"{rule.values} {rule.reason}".strip()
                     )
                 )
+            if timing := row.timing:
+                console.print(
+                    f"  Entry timing {timing.phase} · {_fmt(timing.score)} · "
+                    f"missing {timing.missing_points} points"
+                )
+                for rule in timing.criteria:
+                    console.print(
+                        escape(f"  {rule.id} {rule.status} {rule.points}/{rule.max} {rule.values}")
+                    )
             if plan := row.sizing:
                 console.print(
                     f"  Next open ≤ {_fmt(plan.max_entry)} USD · stop {_fmt(plan.stop)} USD · "

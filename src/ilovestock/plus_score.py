@@ -59,6 +59,18 @@ def _delta(a, b):
     return None if a is None or b is None else NA if NA in (a, b) else a - b
 
 
+def _yoy(cur, base, eps_cfg: dict | None = None):
+    """Year-over-year growth. EPS (with eps_cfg) needs a positive base above the floor."""
+    floor = eps_cfg["growth"]["eps_min_base"] if eps_cfg else 0
+    if base is not None and (base <= 0 or base < floor):
+        return NA
+    if eps_cfg and cur is not None and cur <= 0:
+        return NA
+    if cur is None or base is None:
+        return None
+    return (cur - base) / base
+
+
 def implied_growth(cap: float, base: float, d: dict) -> float:
     discount = 1 + d["discount_rate"]
     years = d["years"]
@@ -93,15 +105,7 @@ def fundamental_metrics(quarters: list[dict], price: float, cfg: dict) -> dict:
         return None if None in values else sum(values)
 
     def yoy(field, k, is_eps=False):
-        cur, base = q(field, k), q(field, k + 4)
-        floor = cfg["growth"]["eps_min_base"] if is_eps else 0
-        if base is not None and (base <= 0 or base < floor):
-            return NA
-        if is_eps and cur is not None and cur <= 0:
-            return NA
-        if cur is None or base is None:
-            return None
-        return (cur - base) / base
+        return _yoy(q(field, k), q(field, k + 4), cfg if is_eps else None)
 
     def sequential(field, is_eps=False):
         seq = [q(field, k) for k in range(cfg["growth"]["sequential_min_consecutive"] + 1)]
@@ -194,6 +198,43 @@ def fundamental_metrics(quarters: list[dict], price: float, cfg: dict) -> dict:
     }
 
 
+def yahoo_metrics(financials: dict[str, float], cfg: dict, *, split_free: bool) -> dict:
+    """Metrics from Yahoo's quote data and its latest quarter against the year-ago quarter.
+
+    Yahoo may or may not restate EPS and shares for a later split, so a split since the
+    year-ago quarter leaves both comparisons unknown.
+    """
+    cap = financials.get("market_cap")
+    eps, eps_base, shares, shares_base = (
+        financials.get(key) if split_free else None
+        for key in ("eps_latest", "eps_year_ago", "shares_latest", "shares_year_ago")
+    )
+    cash, debt, ebitda = (financials.get(key) for key in ("cash", "debt", "ebitda"))
+    cfo, fcf = (financials.get(key) for key in ("cfo", "fcf"))
+    net_debt = _delta(debt, cash)
+    leverage = None
+    if None not in (net_debt, ebitda):
+        leverage = net_debt / ebitda if ebitda > 0 else (0 if net_debt <= 0 else math.inf)
+    return {
+        "market_cap": cap if cap is not None and cap > 0 else None,
+        "nd_ebitda": leverage,
+        "cfo": cfo,
+        "cash_runway_years": cash / -fcf
+        if cash is not None and fcf is not None and fcf < 0
+        else None,
+        # Revenue needs no split check.
+        "sales_growth_latest": _yoy(
+            financials.get("revenue_latest"), financials.get("revenue_year_ago")
+        ),
+        "eps_growth_latest": _yoy(eps, eps_base, cfg),
+        "dilution_yoy": _ratio(_delta(shares, shares_base), shares_base),
+        "roe": financials.get("roe"),
+        "fcf": fcf,
+        "ev_ebit": None,
+        "ev_sales": financials.get("ev_sales"),
+    }
+
+
 def check(code: str, value, passed: bool, why: str) -> Check:
     if value is None:
         return Check(f"{code}_MISSING_DATA", CriterionStatus.MISSING, why)
@@ -229,12 +270,12 @@ def knockouts(metrics: dict, cfg: dict) -> list[Check]:
     ]
 
 
-def tier_for(points: int, missing: int, cfg: dict) -> tuple[float, str]:
+def tier_for(points: int, missing: int, cfg: dict, *, maximum: int = 100) -> tuple[float, str]:
     s = cfg["scoring"]
-    value = 100 * points / (100 - missing) if missing < 100 else 0
+    value = 100 * points / (maximum - missing) if missing < maximum else 0
     tier = (
         "INSUFFICIENT_DATA"
-        if missing > s["max_missing_points"]
+        if 100 * missing > s["max_missing_points"] * maximum
         else "PRIMARY"
         if value >= s["tiers"]["primary"]
         else "SECONDARY"
@@ -244,7 +285,7 @@ def tier_for(points: int, missing: int, cfg: dict) -> tuple[float, str]:
     return round(value, 2), tier
 
 
-def score(m: dict, cfg: dict) -> Scorecard:
+def score(m: dict, cfg: dict, *, yahoo: bool = False, peer_ranks: bool = True) -> Scorecard:
     s = cfg["scoring"]
     weights = s["points"]
     criteria = []
@@ -325,11 +366,14 @@ def score(m: dict, cfg: dict) -> Scorecard:
             ),
         )
 
-    growth("G-01", "sales", cfg["growth"]["sales_min"])
-    growth("G-02", "eps", cfg["growth"]["eps_min"])
-    pair("G-03", "sales_acceleration", "eps_acceleration", lambda x: x > 0)
+    if yahoo:
+        level("G-01", "sales_growth_latest", lambda v: v >= cfg["growth"]["sales_min"])
+        level("G-02", "eps_growth_latest", lambda v: v >= cfg["growth"]["eps_min"])
+    else:
+        growth("G-01", "sales", cfg["growth"]["sales_min"])
+        growth("G-02", "eps", cfg["growth"]["eps_min"])
+        pair("G-03", "sales_acceleration", "eps_acceleration", lambda x: x > 0)
     pair("G-04", "rev_fy1", "rev_fy2", lambda x: x > 0)
-    pair("G-05", "eps_beat", "revenue_beat", bool)
     if m.get("roic") not in (None, NA):
         level("Q-01", "roic", lambda v: v >= s["roic_full"], lambda v: v >= s["roic_partial"])
     else:
@@ -345,42 +389,69 @@ def score(m: dict, cfg: dict) -> Scorecard:
                 else 0
             ),
         )
-    level("Q-02", "gross_margin_change", lambda v: v >= s["gross_margin_min_change"])
-    level("Q-03", "operating_margin_change", lambda v: v > 0)
-    level("Q-04", "cash_conversion", lambda v: v >= s["cash_conversion_min"])
+    if not yahoo:
+        level("Q-02", "gross_margin_change", lambda v: v >= s["gross_margin_min_change"])
+        level("Q-03", "operating_margin_change", lambda v: v > 0)
+        level("Q-04", "cash_conversion", lambda v: v >= s["cash_conversion_min"])
     fcf, prior = m.get("fcf"), m.get("prior_fcf")
-    if fcf is not None and fcf < 0:
+    if not yahoo and fcf is not None and fcf < 0:
         add("Q-05", {"fcf": fcf, "prior_fcf": prior}, lambda w: w[1] if fcf > prior else 0)
     else:
         level("Q-05", "fcf", lambda v: v > 0)
     level("Q-06", "dilution_yoy", lambda v: v <= s["max_quality_dilution"])
-    level("Q-07", "insider_ok", bool)
-    level("V-01", "valuation_percentile", lambda v: v <= s["valuation_expensive_percentile"])
+    if yahoo:
+        level("Q-07", "insider_ownership", lambda v: v >= s["insider_ownership_min"])
+    else:
+        level("Q-07", "insider_ok", bool)
+    if peer_ranks:
+        level("V-01", "valuation_percentile", lambda v: v <= s["valuation_expensive_percentile"])
     level("V-02", "peg", lambda v: v <= s["peg_full"], lambda v: v <= s["peg_partial"])
-    level("V-03", "rule_of_40", lambda v: v >= s["rule_of_40_min"])
-    d = s["reverse_dcf"]
-    implied = m.get("implied_growth")
-    add(
-        "V-04",
-        {"implied_growth": implied},
-        lambda w: (
-            NA
-            if implied == NA
-            else w[0]
-            if implied <= d["max_implied_growth_full"]
-            else w[1]
-            if implied <= d["max_implied_growth_partial"]
-            else 0
-        ),
-        m.get("dcf_method") or "",
-    )
-    level("M-01", "rs_12_1_pctile", lambda v: v >= s["rs_full"], lambda v: v >= s["rs_partial"])
+    if not yahoo:
+        level("V-03", "rule_of_40", lambda v: v >= s["rule_of_40_min"])
+        d = s["reverse_dcf"]
+        implied = m.get("implied_growth")
+        add(
+            "V-04",
+            {"implied_growth": implied},
+            lambda w: (
+                NA
+                if implied == NA
+                else w[0]
+                if implied <= d["max_implied_growth_full"]
+                else w[1]
+                if implied <= d["max_implied_growth_partial"]
+                else 0
+            ),
+            m.get("dcf_method") or "",
+        )
+    if peer_ranks:
+        level("M-01", "rs_12_1_pctile", lambda v: v >= s["rs_full"], lambda v: v >= s["rs_partial"])
     level("M-02", "trend_template", bool)
     level("M-03", "near_high", bool)
-    level("M-04", "institutional_ok", bool)
-    level("M-05", "sector_ok", bool)
+    if yahoo:
+        level("M-04", "institutional_ownership", lambda v: v < s["institutional_ownership_max"])
+    else:
+        level("M-04", "institutional_ok", bool)
+    if peer_ranks:
+        level("M-05", "sector_ok", bool)
+    # A bonus: a missed or absent reaction must not rank a stock below one with no recent report.
+    reaction = m.get("earnings_reaction")
+    if reaction is not None and reaction.signal is not None:
+        setup = cfg["technical"]["post_earnings"]
+        add(
+            "M-06",
+            {
+                "opening_gap_pct": reaction.opening_gap_pct,
+                "volume_multiple": reaction.volume_multiple,
+            },
+            lambda w: w[0],
+            f"Gap ≥ {setup['min_gap_pct']:.1%} and volume ≥ {setup['volume_multiple']:g}× average. "
+            "The close must be in the upper half of the session range "
+            "and the reaction low must hold.",
+        )
     missing = sum(r.max for r in criteria if r.status == CriterionStatus.MISSING)
-    value, tier = tier_for(sum(r.points for r in criteria), missing, cfg)
+    maximum = sum(r.max for r in criteria)
+    value, tier = tier_for(sum(r.points for r in criteria), missing, cfg, maximum=maximum)
     blocks = {
         block: sum(r.points for r in criteria if r.id.startswith(letter))
         for letter, block in (

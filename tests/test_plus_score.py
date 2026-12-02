@@ -15,6 +15,24 @@ def test_tiers_normalize_only_missing_points(cfg):
     assert tier_for(60, 25, cfg) == (80, "INSUFFICIENT_DATA")
 
 
+def test_legacy_earnings_weight_moves_to_reaction(tmp_path):
+    path = tmp_path / "strategies.toml"
+    path.write_text("[improved.scoring.points]\nG-05 = [4, 2, 2]\nG-04 = [4, 2, 2]\n")
+    points = load_strategies(path).improved["scoring"]["points"]
+    assert "G-05" not in points
+    assert points["M-06"] == [4]
+    assert sum(weight[0] for weight in points.values()) == 100
+
+
+def test_score_leaves_out_earnings_reaction_outside_the_window(cfg):
+    from ilovestock.plus_score import score
+
+    metrics = {"sales_growth": [0.2] * 3, "eps_growth": [0] * 3}
+    card = score(metrics, cfg)
+    assert {"G-05", "M-06"}.isdisjoint(rule.id for rule in card.criteria)
+    assert sum(rule.max for rule in card.criteria) == 97
+
+
 @pytest.mark.parametrize(
     "base, status", [(0.01, "NOT_APPLICABLE"), (-0.10, "NOT_APPLICABLE"), (0.40, "PASS")]
 )
@@ -72,7 +90,6 @@ def test_inclusive_growth_and_dilution_thresholds(cfg):
         ("G-02", {"eps_growth": [0.21, 0.20, 0.12]}, 6, "PARTIAL"),
         ("G-03", {"sales_acceleration": 0.04, "eps_acceleration": -0.02}, 3, "PARTIAL"),
         ("G-04", {"rev_fy1": 0, "rev_fy2": 0.03}, 2, "PARTIAL"),
-        ("G-05", {"eps_beat": True, "revenue_beat": None}, 0, "MISSING_DATA"),
         ("Q-01", {"roic": 0.10}, 3, "PARTIAL"),
         ("Q-01", {"roe": 0.15, "nd_ebitda": 1.49}, 6, "PASS"),
         ("Q-02", {"gross_margin_change": -0.01}, 5, "PASS"),
@@ -129,3 +146,19 @@ def test_invalid_eps_base_is_known_even_when_current_eps_is_missing(cfg):
     metrics = fundamental_metrics([{}, {}, {}, {}, {"eps_diluted": 0.01}], 50, cfg)
     criterion = next(r for r in score(metrics, cfg).criteria if r.id == "G-02")
     assert criterion.status == "NOT_APPLICABLE"
+
+
+def test_yahoo_metrics_compare_only_split_free_quarters(cfg):
+    from ilovestock.plus_score import NA, yahoo_metrics
+
+    values = {
+        "eps_latest": 0.66,
+        "eps_year_ago": -2.42,
+        "shares_latest": 23157811.0,
+        "shares_year_ago": 21515092.0,
+    }
+    m = yahoo_metrics(values, cfg, split_free=True)
+    assert m["eps_growth_latest"] == NA  # a loss in the base quarter
+    assert m["dilution_yoy"] == pytest.approx(0.0764, abs=1e-4)
+    m = yahoo_metrics(values, cfg, split_free=False)
+    assert m["eps_growth_latest"] is None and m["dilution_yoy"] is None
