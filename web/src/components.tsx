@@ -106,9 +106,14 @@ export function Message({ kind, children }: { kind: 'error' | 'info'; children: 
   )
 }
 
-/** Phase text and bar of the screen or analysis running on the server. Polls while `busy`, and
+/** Phase text and bar of the screen or analysis running on the server. Polls while a run is active, and
  * once on mount: a run started before the page opened (or left and reopened) shows until it ends. */
-export function JobProgress({ job, busy }: { job: keyof Running; busy: boolean }) {
+export function JobProgress({ job, runId, stopping, onStop }: {
+  job: keyof Running
+  runId: string | null
+  stopping: boolean
+  onStop: () => void
+}) {
   const reduceMotion = useReducedMotion()
   const [step, setStep] = useState<Progress | null>(null)
   const [now, setNow] = useState(() => Date.now() / 1000)
@@ -120,14 +125,14 @@ export function JobProgress({ job, busy }: { job: keyof Running; busy: boolean }
       if (!stopped && running) timer = window.setTimeout(poll, 1000)
     }
     function poll() {
-      api.progress().then(
+      api.progress(runId ?? undefined).then(
         (r) => {
           if (stopped) return
           setNow(Date.now() / 1000)
           setStep(r[job])
-          next(busy || r[job] !== null)
+          next(runId !== null || r[job] !== null)
         },
-        () => next(busy), // a missed poll only delays the bar: the run's own request reports errors
+        () => next(runId !== null), // the run's own request reports errors
       )
     }
     poll()
@@ -135,7 +140,7 @@ export function JobProgress({ job, busy }: { job: keyof Running; busy: boolean }
       stopped = true
       window.clearTimeout(timer)
     }
-  }, [job, busy])
+  }, [job, runId])
 
   const active = step !== null
   useEffect(() => {
@@ -144,30 +149,38 @@ export function JobProgress({ job, busy }: { job: keyof Running; busy: boolean }
     return () => window.clearInterval(timer)
   }, [active])
 
-  if (!step) return null
+  const stop = runId && (
+    <Button type="button" variant="quiet" disabled={!step || stopping} onClick={onStop}>
+      {stopping ? 'Stopping…' : 'Stop'}
+    </Button>
+  )
+  if (!step) return stop ? <div className="mt-4 flex justify-end">{stop}</div> : null
   const labels = progressLabels(step, now)
   const pct = step.total ? Math.round((step.done / step.total) * 100) : null
   return (
-    <div className="mt-4">
-      <div className="mb-2 flex justify-between gap-4 text-sm">
-        <span className="min-w-0 break-words">{step.text}</span>
-        {pct === null ? (
-          <span className="shrink-0 text-muted">In progress</span>
-        ) : (
-          <span className="font-semibold text-teal-tint">{pct}%</span>
-        )}
+    <div className="mt-4 flex items-start gap-4">
+      <div className="min-w-0 flex-1">
+        <div className="mb-2 flex justify-between gap-4 text-sm">
+          <span className="min-w-0 break-words">{step.text}</span>
+          {pct === null ? (
+            <span className="shrink-0 text-muted">In progress</span>
+          ) : (
+            <span className="font-semibold text-teal-tint">{pct}%</span>
+          )}
+        </div>
+        <div role="progressbar" aria-label={step.text} aria-valuemin={0} aria-valuemax={100}
+          aria-valuenow={pct ?? undefined} aria-valuetext={labels.valueText} className="h-2 overflow-hidden rounded-sm bg-line">
+          {pct !== null && (
+            <motion.div className="h-full origin-left bg-teal-tint" initial={false}
+              animate={{ scaleX: pct / 100 }} transition={reduceMotion ? { duration: 0 } : undefined} />
+          )}
+        </div>
+        <div className="mt-2 flex justify-between gap-4 text-sm text-muted">
+          <span>{labels.counter}</span>
+          <span>{labels.timing}</span>
+        </div>
       </div>
-      <div role="progressbar" aria-label={step.text} aria-valuemin={0} aria-valuemax={100}
-        aria-valuenow={pct ?? undefined} aria-valuetext={labels.valueText} className="h-2 overflow-hidden rounded-sm bg-line">
-        {pct !== null && (
-          <motion.div className="h-full origin-left bg-teal-tint" initial={false}
-            animate={{ scaleX: pct / 100 }} transition={reduceMotion ? { duration: 0 } : undefined} />
-        )}
-      </div>
-      <div className="mt-2 flex justify-between gap-4 text-sm text-muted">
-        <span>{labels.counter}</span>
-        <span>{labels.timing}</span>
-      </div>
+      {stop}
     </div>
   )
 }

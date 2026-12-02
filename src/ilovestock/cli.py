@@ -27,10 +27,9 @@ from ilovestock import config as cfgmod
 from ilovestock import errorlog, export, history, inputs, screener
 from ilovestock.analysis import Progress as ProgressFn
 from ilovestock.analysis import analyze_many
-from ilovestock.course import effective_config
 from ilovestock.models import DISCLAIMER
 from ilovestock.plus import PlusRun, run_plus
-from ilovestock.providers import finviz
+from ilovestock.providers import finviz, proxies
 from ilovestock.providers.base import BENCHMARK
 from ilovestock.providers.cache import DEFAULT_CACHE_DIR, CachedProvider
 from ilovestock.providers.yahoo import YahooProvider
@@ -92,7 +91,7 @@ def _improved(
 
     if not sec_user_agent:
         raise cfgmod.ConfigError(
-            f"Set sec_user_agent in {path} to an application name and contact email."
+            f'To use iGrowth+, set sec_user_agent in {path} to "iLoveStock YOUR_EMAIL".'
         )
     source = PlusSources(sec_user_agent, DEFAULT_CACHE_DIR / "3q-plus")
     return run_plus(source, parameters, progress=progress, tickers=tickers, max_results=max_results)
@@ -150,9 +149,10 @@ def analyze(
 ) -> None:
     """Analyze one or more tickers with the fundamental and technical rules."""
     try:
+        proxies.configure(cfgmod.load(config_file).proxies)  # every profile, before any fetch
         strategy_path = _strategy_path(config_file)
         settings = load_strategies(strategy_path)
-        selected = settings.resolve(profile)
+        selected, basis = settings.resolve(profile, growth_basis)
         parameters = settings.parameters(selected)
         if selected != Profile.CURRENT and (
             allow_missing
@@ -161,9 +161,9 @@ def analyze(
                 for v in (risk_pct, max_position_pct, r_multiple, growth_basis, entry_mode)
             )
         ):
-            raise cfgmod.ConfigError("These method overrides are available with Current 3Q")
+            raise cfgmod.ConfigError("These method overrides are available with iGrowth Picking")
         if selected == Profile.IMPROVED and capital is not None:
-            raise cfgmod.ConfigError("Set improved.risk.equity_eur in strategies.toml for 3Q+")
+            raise cfgmod.ConfigError("Set improved.risk.equity_eur in strategies.toml for iGrowth+")
         cfg = (
             cfgmod.load(
                 config_file,
@@ -172,7 +172,7 @@ def analyze(
                     "risk_pct": risk_pct,
                     "max_position_pct": max_position_pct,
                     "r_multiple": r_multiple,
-                    "growth_basis": growth_basis and growth_basis.value,
+                    "growth_basis": basis,
                     "entry_mode": entry_mode and entry_mode.value,
                 },
             )
@@ -198,10 +198,11 @@ def analyze(
     if len(all_tickers) > max_tickers:
         _fail(f"{len(all_tickers)} tickers: max {max_tickers} (raise it with --max-tickers)")
 
+    console.print(LABELS[selected])
     console.print(f"[dim]{finviz.WARNING}[/]")
     if selected == Profile.IMPROVED:
         try:
-            with _progress("Analyzing with 3Q+") as progress:
+            with _progress("Analyzing with iGrowth+") as progress:
                 run = _improved(
                     settings.sec_user_agent,
                     parameters,
@@ -212,7 +213,7 @@ def analyze(
         except (cfgmod.ConfigError, ValueError) as e:
             _fail(str(e))
         except Exception as e:
-            _fail(f"3Q+ analysis failed: {e}", logged=True)
+            _fail(f"iGrowth+ analysis failed: {e}", logged=True)
         print_plus(run, console, detail=detail)
         _archive(strategy_path, selected, operation="analyze", improved=asdict(run))
         if formats:
@@ -221,24 +222,16 @@ def analyze(
         return
 
     provider = CachedProvider(finviz.FinvizProvider(YahooProvider()))
-    options = {"course": parameters} if selected == Profile.BASELINE else {}
-    if selected == Profile.BASELINE:
-        console.print(LABELS[selected])
     with _progress("Analyzing") as progress:
         try:
             today = date.today()
-            results = analyze_many(
-                all_tickers, provider, cfg, today, allow_missing, progress, **options
-            )
+            results = analyze_many(all_tickers, provider, cfg, today, allow_missing, progress)
         except Exception as e:
             _fail(f"benchmark {BENCHMARK} not available: {e}", logged=True)
     print_report(results, detail, console)
     if any(r.error for r in results):
         console.print(f"[dim]Data errors: details in {escape(str(errorlog.LOG_PATH))}[/]")
-    if selected == Profile.BASELINE:
-        _archive(strategy_path, selected, operation="analyze", results=[asdict(r) for r in results])
-        cfg = effective_config(cfg, parameters)
-    elif saved := history.append(results, datetime.now()):
+    if saved := history.append(results, datetime.now()):
         noun = "analysis" if saved == 1 else "analyses"
         console.print(f"[dim]History: {saved} {noun} added to {history.HISTORY_PATH}[/]")
     if formats:
@@ -258,6 +251,7 @@ def screen(
         Path | None, typer.Option(help="Watchlist file (default: reports/screen-DATE.txt)")
     ] = None,
     config_file: Annotated[Path | None, typer.Option("--config", help="Config file")] = None,
+    growth_basis: Annotated[GrowthBasis | None, typer.Option(help="Growth basis")] = None,
     include_large: Annotated[
         bool,
         typer.Option(
@@ -270,20 +264,28 @@ def screen(
     """Find US-listed stocks that pass every fundamental rule, ranked by quality (ROIC and
     operating margin change). Only stocks with complete Finviz data are searched."""
     try:
+        proxies.configure(cfgmod.load(config_file).proxies)  # every profile, before any fetch
         strategy_path = _strategy_path(config_file)
         settings = load_strategies(strategy_path)
-        selected = settings.resolve(profile)
+        selected, basis = settings.resolve(profile, growth_basis)
         parameters = settings.parameters(selected)
         if include_large and selected != Profile.CURRENT:
-            raise cfgmod.ConfigError("Include large is available with Current 3Q")
-        cfg = cfgmod.load(config_file) if selected != Profile.IMPROVED else None
+            raise cfgmod.ConfigError("Include large is available with iGrowth Picking")
+        if growth_basis is not None and selected != Profile.CURRENT:
+            raise cfgmod.ConfigError("Growth basis is available with iGrowth Picking")
+        cfg = (
+            cfgmod.load(config_file, {"growth_basis": basis})
+            if selected != Profile.IMPROVED
+            else None
+        )
     except cfgmod.ConfigError as e:
         _fail(str(e))
     today = date.today()
+    console.print(LABELS[selected])
     console.print(f"[dim]{finviz.WARNING}[/]")
     if selected == Profile.IMPROVED:
         try:
-            with _progress("Scanning with 3Q+") as progress:
+            with _progress("Scanning with iGrowth+") as progress:
                 run = _improved(
                     settings.sec_user_agent,
                     parameters,
@@ -294,26 +296,21 @@ def screen(
         except (cfgmod.ConfigError, ValueError) as e:
             _fail(str(e))
         except Exception as e:
-            _fail(f"3Q+ screening failed: {e}", logged=True)
+            _fail(f"iGrowth+ screening failed: {e}", logged=True)
         print_plus(run, console, scan=True)
         _archive(strategy_path, selected, operation="screen", improved=asdict(run))
         if run.shortlist:
             path = out or Path("reports") / f"screen-improved-{run.as_of}.txt"
             _save_watchlist(
-                path, run.shortlist, f"3Q+ sample · {run.as_of} · {DISCLAIMER}", selected
+                path, run.shortlist, f"iGrowth+ sample · {run.as_of} · {DISCLAIMER}", selected
             )
         return
 
     provider = CachedProvider(finviz.FinvizProvider(YahooProvider()))
-    options = {"course": parameters} if selected == Profile.BASELINE else {}
-    if selected == Profile.BASELINE:
-        console.print(LABELS[selected])
     console.print("[dim]Only stocks with complete Finviz data are searched.[/]")
     with _progress("Searching Finviz") as progress:
         try:
-            result = screener.screen(
-                provider, cfg, today, max_results, progress, include_large, **options
-            )
+            result = screener.screen(provider, cfg, today, max_results, progress, include_large)
         except finviz.FinvizError as e:
             _fail(str(e), logged=True)
         except Exception as e:
@@ -332,26 +329,29 @@ def screen(
         console.print("No stock passes every fundamental rule.")
     else:
         console.print(screen_table(result))
-        prefix = "screen" if selected == Profile.CURRENT else f"screen-{selected}"
-        path = out or Path("reports") / f"{prefix}-{today:%Y-%m-%d}.txt"
+        path = out or Path("reports") / f"screen-{today:%Y-%m-%d}.txt"
         header = (
             f"ilovestock screen {today}: top {len(result.hits)} of {result.passed}"
             f" by quality score. {DISCLAIMER}"
         )
-        handoff_profile = (
-            None if selected == settings.default_profile == Profile.CURRENT else selected
-        )
-        _save_watchlist(path, [h.ticker for h in result.hits], header, handoff_profile)
-    if selected == Profile.BASELINE:
-        _archive(strategy_path, selected, operation="screen", screened_on=today, **asdict(result))
+        handoff_profile = None if selected == settings.default_profile else selected
+        _save_watchlist(path, [h.ticker for h in result.hits], header, handoff_profile, basis)
     console.print(f"[bold yellow]{DISCLAIMER}[/]")
 
 
-def _save_watchlist(path: Path, tickers: list[str], header: str, profile: Profile | None) -> None:
+def _save_watchlist(
+    path: Path,
+    tickers: list[str],
+    header: str,
+    profile: Profile | None,
+    growth_basis: str | None = None,
+) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text("\n".join([f"# {header}", *tickers]) + "\n", "utf-8")
     console.print(f"Watchlist saved: {escape(str(path))}")
     option = f" --profile {profile}" if profile is not None else ""
+    if growth_basis is not None:
+        option += f" --growth-basis {growth_basis}"
     console.print(f"Next: ilovestock analyze{option} --watchlist {escape(str(path))}")
 
 

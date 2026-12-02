@@ -77,28 +77,32 @@ ilovestock --help
 
 ### Choose a strategy
 
-Analysis and Screener offer three profiles. Both CLI commands accept the same
+Analysis and Screener offer two profiles. Both CLI commands accept the same
 profile IDs with `--profile`.
 
 | Profile | Selection |
 |---|---|
-| Current 3Q (`current`, default) | The existing rules, settings and analysis history |
-| 3Q Course (`baseline_course`) | The course's YoY fundamental filters and weekly confirmations |
-| 3Q+ (`improved`) | US stock selection, weighted scorecard, market regime, entry signals and indicative size |
+| iGrowth Picking (`current`, default) | Fundamental rules with a choice of growth basis, technical checks and a trade plan |
+| iGrowth+ (`improved`) | US stock selection, weighted scorecard, market regime, entry signals and indicative size |
 
-In the web app, **Current 3Q** shows **Entry point** and **Growth basis** next to **Strategy** in Analysis and Screener. The form starts with the values from `config.toml` and applies your choices to that run.
+In the web app, **iGrowth Picking** shows **Entry point** and **Growth basis** next to **Strategy** in Analysis and Screener. The form starts with the values from `config.toml` and applies your choices to that run.
 
 - **Entry point** selects Breakout (last close), Pullback (upper Donchian band), or Restart (previous week high) for the trade plan in Analysis.
 - **Growth basis** selects quarter over quarter (Yahoo) or year over year (Finviz). Screener uses this choice for the fundamental checks. Year over year also enables Finviz growth prefilters.
-- **Analyze these** opens Analysis with the screened tickers, strategy, and the Current 3Q method choices from the completed screen. Review the selections and press **Analyze** to run it.
+- **Analyze these** opens Analysis with the screened tickers, strategy, and the iGrowth Picking method choices from the completed screen. Review the selections and press **Analyze** to run it.
 
 ```bash
-ilovestock analyze HZO --profile baseline_course --detail
+ilovestock analyze HZO --profile current --growth-basis yoy --detail
+ilovestock screen --profile current --growth-basis qoq --max 20
 ilovestock screen --profile improved --max 20
 ilovestock analyze AAPL --profile improved --detail
 ```
 
-For 3Q+, add `sec_user_agent = "iLoveStock contact@example.org"` to
+The legacy `baseline_course` profile ID and old Analysis links open iGrowth Picking
+with YoY by default. These runs use the technical rules and settings of iGrowth
+Picking. Old `[baseline_course]` settings in `strategies.toml` have no effect.
+
+For iGrowth+, add `sec_user_agent = "iLoveStock contact@example.org"` to
 `~/.config/ilovestock/strategies.toml`, using your own contact email.
 You can also set `ILOVESTOCK_SEC_USER_AGENT` before starting the CLI or app.
 This identifies requests to the free SEC EDGAR service. Run
@@ -106,7 +110,7 @@ This identifies requests to the free SEC EDGAR service. Run
 `default_profile = "improved"` changes the default for new runs. Requests and
 commands with an explicit profile take precedence.
 
-3Q+ uses the same Finviz sample in both views: by default, up to 25 US-listed
+iGrowth+ uses the same Finviz sample in both views. By default, it includes up to 25 US-listed
 companies per small, mid, large and mega cap band, ordered by market cap within
 each band. Breadth and ranks describe this sample. Its first run can take
 several minutes while prices and filings are cached. The scorecard lists
@@ -117,11 +121,11 @@ current signal. Each result shows the timestamp used. SEC facts with a filing
 date only are eligible from the next session. Coverage varies across companies,
 especially for diluted shares, debt, cash and analyst estimates.
 
-A 3Q+ candidate is conditional on the next session's opening price and the
+An iGrowth+ candidate is conditional on the next session's opening price and the
 displayed price limit. Size is indicative and uses the reference price, the
 configured EUR equity, an exchange-rate snapshot and per-trade limits.
 Portfolio checks require actual holdings and cash.
-The two opt-in profiles save JSON snapshots under
+iGrowth+ saves JSON snapshots under
 `~/.config/ilovestock/strategy-runs/`. Portfolio exits, trade performance and
 historical backtesting are outside this release.
 
@@ -205,7 +209,7 @@ Every file states the data date, the data sources and the disclaimer.
 
 ### History
 
-Each Current 3Q analysis, from the terminal or the web app, adds one row per ticker to `~/.config/ilovestock/history.csv`, with the date, data date, verdict, price, entry, stop, target, shares, reasons, and every criterion with its status and value (as JSON, since criterion names can change). Tickers with a data error are not saved. The file opens in Excel.
+Each iGrowth Picking analysis, from the terminal or the web app, adds one row per ticker to `~/.config/ilovestock/history.csv`, with the date, data date, verdict, price, entry, stop, target, shares, reasons, and every criterion with its status and value (as JSON, since criterion names can change). Tickers with a data error are not saved. The file opens in Excel.
 
 In the web app, the **History** page lists the analyzed tickers and, for each one, every analysis with what changed from the previous one (verdict, criteria, price). There you can add a note, edit verdict, price and levels (the analysis is then marked *edited*), and delete one analysis or a ticker's whole history. To delete several tickers at once, tick them in the list (the box in the header ticks the page) and press **Delete selected**: only tickers shown by the active filter are deleted.
 
@@ -225,7 +229,7 @@ ilovestock config show    # print the effective config (defaults + file)
 ilovestock config path    # print the config file location
 ```
 
-The config file is `~/.config/ilovestock/config.toml`. CLI options and the Current 3Q web run selectors take precedence for that run. The file supplies the saved defaults, with built-in defaults for any values it omits.
+The config file is `~/.config/ilovestock/config.toml`. CLI options and the iGrowth Picking web run selectors take precedence for that run. The file supplies the saved defaults, with built-in defaults for any values it omits.
 
 ```toml
 [portfolio]
@@ -273,10 +277,10 @@ Open the address printed by the server, usually `http://127.0.0.1:3000`. In Wind
 
 - **PIN.** The first `ilovestock serve` asks you to set a PIN (4 to 8 digits) in the terminal, never in the browser: no other program on this computer can claim the app first. It is stored hashed in `~/.config/ilovestock/web_pin.json`, never in clear. After 5 wrong attempts, the next ones wait 30 seconds. Forgot it? Run `ilovestock pin reset`, then `ilovestock serve` again.
 - **Dashboard.** View the latest saved verdict per ticker, a ranked chart of the criteria that blocked BUY, and the criteria matrix for the 10 most recent tickers.
-- **Screener and Analysis.** Use the same core as `ilovestock screen` and `ilovestock analyze`. Choose the strategy and the Current 3Q method for each run. Expand a 3Q+ result with at least two daily closes to see its price chart, with the pivot and base period when available.
-- **History and Logs.** Review, edit, or delete saved analyses in [History](#history), where the ticker list has 25 or 50 rows per page and filters for passing fundamental or technical criteria. Use [Logs](#error-log) to find warnings and errors.
+- **Screener and Analysis.** Use the same core as `ilovestock screen` and `ilovestock analyze`. Choose the strategy and the growth basis for each iGrowth Picking run. Expand an iGrowth+ result with at least two daily closes to see its price chart, with the pivot and base period when available.
+- **History and Logs.** See the strategy used for each saved analysis. Edit or delete iGrowth Picking analyses and review iGrowth+ and legacy 3Q Course snapshots in [History](#history). Use [Logs](#error-log) to find warnings and errors.
 - **Settings and Lock.** They sit together at the bottom of the desktop sidebar and side by side on mobile. In Settings, change the PIN or configure portfolio risk, fundamental thresholds, market cap bands, and candidate limits.
-- **Portfolio.** Planned for phase 2.
+- **Portfolio.** See the latest saved analysis, its strategy and result for each ticker.
 - **Progress.** While a screen or an analysis runs, the page shows a bar with the percentage and the current phase (reading the Finviz screener, checking each candidate, analyzing each ticker). The terminal shows the same bar.
 - **Watchlist.** Stocks you might buy. Add one from a result on the Analysis page or from its History page. Each row shows the latest saved analysis; **Refresh** runs the analysis again and saves it in History. The method uses end-of-day data, so during the session Refresh gives the same result as the last close. The list is `~/.config/ilovestock/watchlist.txt`, one ticker per line (max 50), so the terminal reads it too: `ilovestock analyze --watchlist ~/.config/ilovestock/watchlist.txt`.
 

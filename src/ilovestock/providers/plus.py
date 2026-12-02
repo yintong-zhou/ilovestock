@@ -1,20 +1,20 @@
-"""Market data for the opt-in 3Q+ profile, separate from the current strategy's cache."""
+"""Market data for iGrowth+, with a separate cache."""
 
 import json
 import logging
 import re
+from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
 from datetime import date, datetime, timedelta
 from itertools import islice
 from pathlib import Path
 from threading import Lock
 
-import finviz as finviz_client
 import pandas as pd
 import yfinance as yf
 
 from ilovestock.market_calendar import session_close, sessions
-from ilovestock.providers import finviz
+from ilovestock.providers import finviz, proxies
 from ilovestock.providers.base import HISTORY_PERIOD, DataError
 from ilovestock.providers.cache import _replace
 from ilovestock.providers.edgar import EdgarProvider, Quarter
@@ -114,7 +114,7 @@ def _write(path: Path, save) -> None:
             path.parent.mkdir(parents=True, exist_ok=True)
             _replace(path, save)
     except OSError:
-        logger.warning("Could not save 3Q+ provider cache", exc_info=True)
+        logger.warning("Could not save iGrowth+ provider cache", exc_info=True)
 
 
 def _write_json(path: Path, data: dict) -> None:
@@ -288,7 +288,14 @@ class PlusSources:
         self.dir = cache_dir
         self.edgar = EdgarProvider(user_agent, cache_dir / "edgar")
 
-    def sample(self, per_band: int, allow_micro: bool, as_of: date | None = None) -> dict[str, str]:
+    def sample(
+        self,
+        per_band: int,
+        allow_micro: bool,
+        as_of: date | None = None,
+        *,
+        check_progress: Callable[[], None] | None = None,
+    ) -> dict[str, str]:
         """The highest-cap Finviz rows per class for the caller's current closed session."""
         bands = (["micro"] if allow_micro else []) + ["small", "mid", "large", "mega"]
         path = self.dir / "samples" / f"{as_of}_{per_band}_{allow_micro}.json" if as_of else None
@@ -298,7 +305,11 @@ class PlusSources:
                 return cached
             selected = {}
             for band in bands:
+                if check_progress:
+                    check_progress()
                 for ticker, _ in islice(finviz.screener_rows(_SCREENER.format(band)), per_band):
+                    if check_progress:
+                        check_progress()
                     selected.setdefault(ticker, band)
             if path and selected:
                 _write_json(path, selected)
@@ -322,7 +333,11 @@ class PlusSources:
         except (OSError, ValueError):
             pass
         quote = yf.Ticker(symbol)
-        daily = quote.history(period=HISTORY_PERIOD, auto_adjust=False, actions=True)
+        daily = proxies.call_yahoo(
+            lambda: quote.history(period=HISTORY_PERIOD, auto_adjust=False, actions=True),
+            pd.DataFrame(),
+            ticker=ticker,
+        )
         meta = quote.history_metadata or {}
         if daily.empty or not all(column in daily for column in _OHLC):
             raise DataError(f"{ticker}: no prices from Yahoo")
@@ -387,7 +402,7 @@ class PlusSources:
             return cached or Snapshot()
 
         if cutoff.tzinfo is None or cutoff.utcoffset() is None:
-            raise ValueError("3Q+ snapshot cutoff must be timezone aware")
+            raise ValueError("iGrowth+ snapshot cutoff must be timezone aware")
         cutoff = pd.Timestamp(cutoff).tz_convert(MARKET_TZ)
         through = min(cutoff, now)
         day = cutoff.date()
@@ -419,13 +434,15 @@ class PlusSources:
         quote = yf.Ticker(symbol)
         healthy = True
 
-        def fetch(label, read):
+        def fetch(label, read, yahoo=True):
             nonlocal healthy
-            try:
-                return read()
+            try:  # Finviz reads are proxied by finviz.get_stock itself
+                return proxies.call_yahoo(read, None, ticker=ticker) if yahoo else read()
             except Exception:  # Provider failures are isolated to the affected fields.
                 healthy = False
-                logger.warning("3Q+ %s unavailable", label, exc_info=True, extra={"ticker": ticker})
+                logger.warning(
+                    "iGrowth+ %s unavailable", label, exc_info=True, extra={"ticker": ticker}
+                )
                 return None
 
         info = fetch("Yahoo classification", lambda: quote.info) or {}
@@ -442,14 +459,9 @@ class PlusSources:
         next_report = last = timing = period = beat = None
         finviz_quote = {}
         if instrument_type == "EQUITY" and listed:
-
-            def finviz_data():
-                try:
-                    return finviz_client.get_stock(ticker)
-                finally:
-                    finviz_client.main_func.STOCK_PAGE.pop(ticker, None)
-
-            finviz_quote = fetch("Finviz ownership", finviz_data) or {}
+            finviz_quote = (
+                fetch("Finviz ownership", lambda: finviz.get_stock(ticker), yahoo=False) or {}
+            )
             estimates = fetch("Yahoo estimates", quote.get_earnings_estimate)
             calendar = fetch("Yahoo calendar", lambda: quote.calendar) or {}
             events = fetch("Yahoo earnings dates", lambda: quote.get_earnings_dates(limit=8))

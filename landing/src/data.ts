@@ -4,15 +4,11 @@ export const REPO = 'https://github.com/yintong-zhou/ilovestock'
 
 export const STRATEGIES = [
   {
-    name: 'Current 3Q',
-    description: 'The default profile. It checks business growth, earnings dates and price action against a set of rules.',
+    name: 'iGrowth Picking',
+    description: 'Compare quarterly growth with the previous quarter or the same quarter last year. Check earnings dates, price action and trade levels.',
   },
   {
-    name: '3Q Course (YoY)',
-    description: 'The original course baseline. It compares growth with the same quarter a year earlier and checks for a weekly breakout.',
-  },
-  {
-    name: '3Q+',
+    name: 'iGrowth+',
     description: 'It screens for liquidity and financial health, then scores growth, quality, valuation and momentum. Market conditions and entry signals determine whether a stock is a candidate.',
   },
 ] as const
@@ -61,7 +57,7 @@ export const SAMPLES: Sample[] = [
   },
 ]
 
-// Illustrative 3Q+ scorecard. The point totals here are example results.
+// Illustrative iGrowth+ scorecard. The point totals here are example results.
 export const SCORECARD = [
   ['Growth', 24],
   ['Quality', 25],
@@ -76,7 +72,7 @@ export const CLOSES = [
 ]
 export const PLAN = { entry: 12.4, stop: 11.55, target: 14.6, shares: 120 }
 
-// Illustrative shortlist for the 3Q+ profile.
+// Illustrative shortlist for iGrowth+.
 export const RANKING = [
   { name: 'Company A', tier: 'Primary', signal: 'Breakout', score: 84 },
   { name: 'Company B', tier: 'Primary', signal: 'Pullback', score: 76 },

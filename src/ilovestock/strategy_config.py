@@ -13,51 +13,18 @@ from ilovestock.config import CONFIG_PATH, ConfigError
 
 class Profile(StrEnum):
     CURRENT = "current"
-    BASELINE = "baseline_course"
+    BASELINE = "baseline_course"  # Legacy input for iGrowth Picking with YoY.
     IMPROVED = "improved"
 
 
 LABELS = {
-    Profile.CURRENT: "Current 3Q",
-    Profile.BASELINE: "3Q Course (YoY)",
-    Profile.IMPROVED: "3Q+",
+    Profile.CURRENT: "iGrowth Picking",
+    Profile.IMPROVED: "iGrowth+",
 }
 
 DEFAULTS = """
 default_profile = "current"
 sec_user_agent = ""
-
-[baseline_course.fundamental]
-sales_growth_min = 0.20
-eps_growth_min = 0.15
-roe_min = 0.15
-institutional_own_max = 0.80
-institutional_transactions_min = 0
-dividend_yield_must_be_zero = true
-market_cap_classes = ["micro", "small", "mid"]
-
-[baseline_course.technical]
-rs_line_sma_weeks = 52
-donchian_entry_weeks = 10
-adx_period = 18
-adx_rising_lookback_days = 1
-sma_days = 200
-earnings_blackout_days = 10
-breakout_requires_volume_expansion = true
-
-[baseline_course.technical.base]
-advance_lookback_days = 65
-atr_days = 10
-require_contraction = true
-type1 = {max_retracement = 0.50, min_days = 20, max_days = 65}
-type2 = {max_retracement = 0.38, min_days = 5, max_days = 21}
-
-[baseline_course.risk]
-risk_per_trade = 0.01
-max_weight = 0.10
-trail_weeks = 10
-first_partial_r = 1.0
-second_partial_r = 3.0
 
 [improved.universe]
 sample_per_band = 25
@@ -212,12 +179,17 @@ class StrategySettings:
     sec_user_agent: str
     _overrides: dict
 
-    def resolve(self, requested: Profile | None) -> Profile:
-        return requested or self.default_profile
+    def resolve(
+        self, requested: Profile | None, growth_basis: str | None = None
+    ) -> tuple[Profile, str | None]:
+        profile = requested or self.default_profile
+        if profile == Profile.BASELINE:
+            return Profile.CURRENT, "yoy" if growth_basis is None else growth_basis
+        return profile, growth_basis
 
     def parameters(self, profile: Profile) -> dict:
         """Validate only the active strategy's parameters."""
-        if profile == Profile.CURRENT:
+        if profile != Profile.IMPROVED:
             return {}
         values = deepcopy(_DEFAULT_VALUES[profile])
         overrides = self._overrides.get(profile, {})
@@ -225,10 +197,7 @@ class StrategySettings:
             raise ConfigError(f"Invalid strategy setting: {profile}")
         _merge(values, overrides, f"{profile}.")
         _validate_method(values)
-        if profile == Profile.IMPROVED:
-            _validate_improved(values)
-        else:
-            _validate_baseline(values)
+        _validate_improved(values)
         return values
 
     @property
@@ -269,7 +238,7 @@ def load_strategies(path: Path | None = None) -> StrategySettings:
         except tomllib.TOMLDecodeError as exc:
             raise ConfigError(f"{path}: {exc}") from exc
     for key in overrides:
-        if key not in _DEFAULT_VALUES:
+        if key not in _DEFAULT_VALUES and key != Profile.BASELINE:
             raise ConfigError(f"Unknown strategy setting: {key}")
     try:
         profile = Profile(overrides.get("default_profile", _DEFAULT_VALUES["default_profile"]))
@@ -299,23 +268,11 @@ def _validate_method(settings: dict) -> None:
             raise ConfigError("Invalid base duration or retracement")
 
 
-def _validate_baseline(baseline: dict) -> None:
-    risk, base = baseline["risk"], baseline["technical"]["base"]
-    if not (
-        base["atr_days"] > 0
-        and base["advance_lookback_days"] > 0
-        and risk["trail_weeks"] > 0
-        and 0 < risk["first_partial_r"] < risk["second_partial_r"]
-        and risk["second_partial_r"] >= 2
-    ):
-        raise ConfigError("Invalid strategy periods, levels, or partial exits")
-
-
 def _validate_improved(improved: dict) -> None:
     scoring = improved["scoring"]
     dcf = scoring["reverse_dcf"]
     if not 0 <= scoring["tiers"]["secondary"] <= scoring["tiers"]["primary"] <= 100:
-        raise ConfigError("3Q+ tier thresholds must be ordered between 0 and 100")
+        raise ConfigError("iGrowth+ tier thresholds must be ordered between 0 and 100")
     if (
         sum(weight[0] for weight in scoring["points"].values()) != 100
         or not 0 <= scoring["max_missing_points"] < 100
@@ -325,7 +282,7 @@ def _validate_improved(improved: dict) -> None:
             for key in ("G-03", "G-04", "G-05")
         )
     ):
-        raise ConfigError("Invalid 3Q+ score weights or missing-data limit")
+        raise ConfigError("Invalid iGrowth+ score weights or missing-data limit")
     if not (
         -1 < dcf["search_min"] < dcf["search_max"]
         and 0 <= dcf["terminal_growth"] < dcf["discount_rate"] < 1
@@ -336,7 +293,7 @@ def _validate_improved(improved: dict) -> None:
         raise ConfigError("Invalid reverse DCF parameters")
     universe = improved["universe"]
     if not 1 <= universe["sample_per_band"] <= 100 or universe["min_quarters_history"] < 1:
-        raise ConfigError("Invalid 3Q+ sample size or quarter history")
+        raise ConfigError("Invalid iGrowth+ sample size or quarter history")
     if not (
         universe["adv_days"] > 0
         and 0 < universe["max_position_pct_of_adv"] <= 1
@@ -344,9 +301,9 @@ def _validate_improved(improved: dict) -> None:
         and universe["min_adv_value"] > 0
         and 0 < universe["min_micro_market_cap"] <= universe["min_market_cap"]
     ):
-        raise ConfigError("Invalid 3Q+ universe limits")
+        raise ConfigError("Invalid iGrowth+ universe limits")
     if improved["growth"]["mode"] not in ("yoy", "sequential_strict"):
-        raise ConfigError("Invalid 3Q+ growth mode")
+        raise ConfigError("Invalid iGrowth+ growth mode")
     if improved["growth"]["sequential_min_consecutive"] < 1:
         raise ConfigError("Sequential growth needs at least one comparison")
     risk = improved["risk"]
@@ -359,7 +316,7 @@ def _validate_improved(improved: dict) -> None:
         and 0 < stop["min_atr_multiple"]
         and 0 < stop["max_distance_pct"] < 1
     ):
-        raise ConfigError("Invalid 3Q+ risk or stop limits")
+        raise ConfigError("Invalid iGrowth+ risk or stop limits")
     if not (
         improved["regime"]["index_sma_days"] > 0
         and 0 <= improved["regime"]["breadth_threshold"] <= 1

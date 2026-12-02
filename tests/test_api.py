@@ -2,6 +2,9 @@
 
 import logging
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime
+from threading import Event
+from uuid import uuid4
 
 import pytest
 from fastapi.testclient import TestClient
@@ -15,6 +18,7 @@ from ilovestock.models import Quality
 from ilovestock.providers import finviz
 from ilovestock.providers.finviz import FinvizProvider
 from ilovestock.providers.yahoo import YahooProvider
+from ilovestock.strategy_runs import save_run
 
 
 def make_client(tmp_path, provider=None, **app_options):
@@ -130,15 +134,19 @@ def test_config_read_and_update(client, tmp_path):
     assert client.put("/api/config", json={"nope": 1}).status_code == 422
 
 
-def test_strategy_profile_is_validated_and_baseline_uses_yoy(client):
+def test_legacy_baseline_is_equivalent_to_picking_with_yoy(client):
     unlocked(client)
     url = "/api/analyze"
     assert client.post(url, json={"tickers": ["HZO"], "profile": "invalid"}).status_code == 422
     response = client.post(url, json={"tickers": ["HZO"], "profile": "baseline_course"})
     assert response.status_code == 200
     result = response.json()
-    assert result["profile"] == "baseline_course"
+    assert result["profile"] == "current"
+    assert result["methods"]["growth_basis"] == "yoy"
     assert result["results"][0]["fundamental"][0]["name"] == "Sales growth YOY"
+    picking = client.post(url, json={"tickers": ["HZO"], "growth_basis": "yoy"})
+    assert picking.status_code == 200
+    assert result == picking.json()
 
 
 @pytest.mark.parametrize(("route", "body"), [("analyze", {"tickers": ["HZO"]}), ("screen", {})])
@@ -172,12 +180,11 @@ def test_current_method_choices_apply_to_one_run(client, tmp_path, monkeypatch, 
     assert observed == [("pullback", "yoy"), ("restart", "yoy"), ("restart", "qoq")]
     assert config_path.read_bytes() == before
     assert client.post(url, json={**body, "entry_mode": "invalid"}).status_code == 422
-    for profile in ("baseline_course", "improved"):
-        assert client.post(url, json={**body, **selected, "profile": profile}).status_code == 422
+    assert client.post(url, json={**body, **selected, "profile": "improved"}).status_code == 422
 
 
 @pytest.mark.parametrize(("route", "body"), [("analyze", {"tickers": ["HZO"]}), ("screen", {})])
-@pytest.mark.parametrize("default_profile", ["current", "improved"])
+@pytest.mark.parametrize("default_profile", ["current", "baseline_course", "improved"])
 def test_invalid_improved_settings_only_block_improved_runs(
     client,
     tmp_path,
@@ -197,15 +204,19 @@ def test_invalid_improved_settings_only_block_improved_runs(
     )
     catalog = client.get("/api/strategies")
     assert catalog.status_code == 200
-    assert catalog.json()["default_profile"] == default_profile
+    assert catalog.json()["default_profile"] == (
+        "current" if default_profile == "baseline_course" else default_profile
+    )
     assert catalog.json()["edgar_configured"] is True
-    assert set(catalog.json()["profiles"]) == {"current", "baseline_course", "improved"}
+    assert catalog.json()["profiles"] == {"current": "iGrowth Picking", "improved": "iGrowth+"}
+    if default_profile == "baseline_course":
+        assert catalog.json()["default_methods"]["growth_basis"] == "yoy"
     for selected in ("current", "baseline_course"):
         response = client.post(f"/api/{route}", json={**body, "profile": selected})
         assert response.status_code == 200, response.json()
-        assert response.json()["profile"] == selected
+        assert response.json()["profile"] == "current"
     default_response = client.post(f"/api/{route}", json=body)
-    assert default_response.status_code == (200 if default_profile == "current" else 422)
+    assert default_response.status_code == (422 if default_profile == "improved" else 200)
     improved = client.post(f"/api/{route}", json={**body, "profile": "improved"})
     assert improved.status_code == 422
     assert "Risk per trade" in improved.json()["detail"]
@@ -274,6 +285,7 @@ def test_history_api(client):
     client.post("/api/analyze", json={"tickers": ["HZO"]})
     rows = client.get("/api/history").json()
     assert [r["ticker"] for r in rows] == ["HZO", "HZO"]  # WLST: data error, not saved
+    assert {r["profile"] for r in rows} == {"current"}
     rid = rows[0]["id"]
 
     r = client.patch(f"/api/history/{rid}", json={"note": "watching", "stop": 1.5})
@@ -285,6 +297,39 @@ def test_history_api(client):
     assert len(client.get("/api/history").json()) == 1
     assert client.delete("/api/history", params={"ticker": "hzo"}).status_code == 204
     assert client.get("/api/history").json() == []
+
+
+def test_archived_history_reads_legacy_analyses_and_omits_screens(client, tmp_path):
+    endpoint = "/api/history/archived"
+    assert client.get(endpoint).status_code == 401
+    unlocked(client)
+    assert client.get(endpoint).json() == []
+    directory = tmp_path / "strategy-runs"
+    rows = [{"ticker": "HZO", "candidate": True}]
+    save_run(
+        directory,
+        {
+            "profile": "baseline_course",
+            "data_date": "2026-10-19",
+            "results": [{"ticker": "HZO", "verdict": "NO-BUY"}],
+        },
+        datetime(2026, 10, 20),
+    )
+    save_run(
+        directory,
+        {"profile": "improved", "operation": "analyze", "improved": {"results": rows}},
+        datetime(2026, 10, 21),
+    )
+    save_run(
+        directory,
+        {"profile": "improved", "screened_on": "2026-10-22", "improved": {"results": rows}},
+        datetime(2026, 10, 22),
+    )
+    archived = client.get(endpoint).json()
+    assert [(r["profile"], r["ticker"], r["outcome"]) for r in archived] == [
+        ("improved", "HZO", "Entry candidate"),
+        ("baseline_course", "HZO", "NO-BUY"),
+    ]
 
 
 def test_history_bulk_delete(client):
@@ -406,6 +451,68 @@ IDLE = {"screen": None, "analyze": None}
 def test_progress_and_log_need_session(client):
     for path in ("/api/progress", "/api/log", "/api/log/csv"):
         assert client.get(path).status_code == 401
+    assert client.post(f"/api/progress/{uuid4()}/stop").status_code == 401
+
+
+@pytest.mark.parametrize("route", ["analyze", "screen"])
+@pytest.mark.parametrize("profile", ["current", "improved"])
+def test_stop_run_is_scoped_and_discards_partial_results(
+    tmp_path, monkeypatch, fake_yf, fake_finviz, route, profile
+):
+    entered, finish = Event(), Event()
+    checked = []
+
+    def wait_for_stop():
+        entered.set()
+        assert finish.wait(5)
+
+    class Picking(FinvizProvider):
+        def fundamentals(self, ticker):
+            checked.append(ticker)
+            wait_for_stop()
+            return super().fundamentals(ticker)
+
+    class Improved:
+        def history(self, ticker):
+            checked.append(ticker)
+            wait_for_stop()
+            return YahooProvider().history(ticker)
+
+        def sample(self, *args, **kwargs):
+            checked.append("sample")
+            return {}
+
+    monkeypatch.setattr(screener, "candidates", lambda *a, **k: ["HZO", "NEXT"])
+    client = unlocked(make_client(tmp_path, Picking(YahooProvider()), plus_provider=Improved()))
+    other = TestClient(client.app, base_url="http://127.0.0.1")
+    assert other.post("/api/pin/unlock", json={"pin": "1234"}).status_code == 204
+    run_id = str(uuid4())
+    progress_url = f"/api/progress?run_id={run_id}"
+    stop_url = f"/api/progress/{run_id}/stop"
+    payload = {"profile": profile, "run_id": run_id}
+    if route == "analyze":
+        payload["tickers"] = ["HZO", "NEXT"]
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        run = pool.submit(client.post, f"/api/{route}", json=payload)
+        try:
+            assert entered.wait(5)
+            assert client.get(progress_url).json()[route] is not None
+            assert other.get(progress_url).json() == IDLE
+            assert other.post(stop_url).status_code == 404
+            assert client.post(stop_url).status_code == 204
+        finally:
+            finish.set()
+        response = run.result(timeout=5)
+
+    assert response.status_code == 409, response.text
+    assert response.json() == {"detail": "Run stopped"}
+    assert checked == (["HZO"] if profile == "current" else ["^GSPC"])
+    assert client.get(progress_url).json() == IDLE
+    assert client.get("/api/progress").json() == IDLE
+    assert client.post(stop_url).status_code == 404
+    assert not (tmp_path / "strategy-runs").exists()
+    assert not (tmp_path / "history.csv").exists()
 
 
 def test_progress_idle_and_after_failure(client, monkeypatch, caplog):
@@ -509,3 +616,43 @@ def test_log_routes(client, tmp_path):
     r = client.get("/api/log/csv")
     assert r.headers["content-type"].startswith("text/csv")
     assert r.content.startswith(b"\xef\xbb\xbf")  # Excel reads the accents
+
+
+def test_config_proxies_round_trip(client, tmp_path):
+    unlocked(client)
+    assert client.get("/api/config").json()["proxies"] == []
+    r = client.put("/api/config", json={"proxies": ["http://a:1", ""]})
+    assert r.status_code == 200 and r.json()["proxies"] == ["http://a:1"]
+    assert 'proxies = ["http://a:1"]' in (tmp_path / "config.toml").read_text()
+    assert client.put("/api/config", json={"proxies": ["socks5://a:1"]}).status_code == 422
+
+
+class Unavailable:
+    def __getattr__(self, name):
+        raise RuntimeError("source unavailable")
+
+
+@pytest.mark.parametrize("route", ["analyze", "screen"])
+@pytest.mark.parametrize("profile", ["current", "improved"])
+def test_runs_load_the_proxies(tmp_path, fake_yf, fake_finviz, monkeypatch, route, profile):
+    client = unlocked(make_client(tmp_path, plus_provider=Unavailable()))
+    (tmp_path / "config.toml").write_text('[network]\nproxies = ["http://a:1"]\n')
+    monkeypatch.setattr(finviz, "screener_rows", lambda url: [("HZO", 1e9)])
+    calls = []
+    monkeypatch.setattr(
+        "ilovestock.providers.proxies.configure", lambda urls: calls.append(tuple(urls))
+    )
+    body = {"tickers": ["HZO"]} if route == "analyze" else {}
+    try:
+        client.post(f"/api/{route}", json={**body, "profile": profile})
+    except RuntimeError:  # the improved source is a stub: only the proxy setup matters here
+        pass
+    assert calls == [("http://a:1",)]
+
+
+@pytest.mark.parametrize("profile", ["current", "improved"])
+def test_invalid_proxies_stop_the_run(client, tmp_path, profile):
+    unlocked(client)
+    (tmp_path / "config.toml").write_text('[network]\nproxies = ["socks5://a:1"]\n')
+    r = client.post("/api/analyze", json={"tickers": ["HZO"], "profile": profile})
+    assert r.status_code == 422 and "proxies entry 1" in r.json()["detail"]

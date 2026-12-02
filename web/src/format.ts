@@ -60,8 +60,8 @@ export function groups(criteria: CriterionResult[]) {
 }
 
 /** The latest saved analysis of each ticker, newest first. */
-export function latestByTicker(rows: HistoryRow[]): HistoryRow[] {
-  const last = new Map<string, HistoryRow>()
+export function latestByTicker<T extends Pick<HistoryRow, 'ticker' | 'analyzed_at'>>(rows: T[]): T[] {
+  const last = new Map<string, T>()
   for (const r of rows) if (!last.has(r.ticker) || r.analyzed_at >= last.get(r.ticker)!.analyzed_at) last.set(r.ticker, r)
   return [...last.values()].sort((a, b) => b.analyzed_at.localeCompare(a.analyzed_at))
 }

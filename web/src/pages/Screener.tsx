@@ -1,11 +1,13 @@
 import { type FormEvent, useState } from 'react'
 
+import { api } from '../api'
 import { Button, Field, inputClass, JobProgress, Message, PageHeader, Panel } from '../components'
 import { download, pct, points, rowClick } from '../format'
 import { PlusResults } from '../PlusResults'
 import { analysisHash, growthBasisLabels, profileLabels } from '../strategy'
 import { MethodSelects, StrategySelect } from '../StrategySelect'
 import type { Profile, RunMethodOverrides, ScreenHit, ScreenOut, Strategies } from '../types'
+import type { Run } from '../useRun'
 
 const MAX_RESULTS = 50 // the list goes to Analysis, which takes at most 50 tickers
 
@@ -39,16 +41,10 @@ function downloadWatchlist(out: ScreenOut) {
 }
 
 export default function Screener({
-  result,
-  busy,
-  error,
-  onSearch,
+  job,
   strategies,
 }: {
-  result: ScreenOut | null
-  busy: boolean // busy and error are owned by App: both survive leaving this page mid-search
-  error: string
-  onSearch: (max: number, includeLarge: boolean, profile?: Profile, methods?: RunMethodOverrides) => Promise<void>
+  job: Run<ScreenOut>
   strategies: Strategies | null
 }) {
   const [max, setMax] = useState(20)
@@ -56,16 +52,21 @@ export default function Screener({
   const [selected, setSelected] = useState<Profile>()
   const [methodOverrides, setMethodOverrides] = useState<RunMethodOverrides>({})
   const [open, setOpen] = useState<string | null>(null)
+  const { result, error, id, stopped, stopping, start, stop } = job
+  const busy = id !== null
   const valid = Number.isInteger(max) && max >= 1 && max <= MAX_RESULTS
   const profile = selected ?? strategies?.default_profile ?? 'current'
   const methods = { ...strategies?.default_methods, ...methodOverrides }
   const defaultReady = selected !== undefined || strategies !== null
   const tickers = result?.improved?.shortlist ?? result?.hits.map((h) => h.ticker) ?? []
 
-  async function submit(e: FormEvent) {
+  function submit(e: FormEvent) {
     e.preventDefault()
     setOpen(null)
-    await onSearch(max, profile === 'current' && includeLarge, profile, profile === 'current' ? methods : undefined)
+    void start((runId) => api.screen(
+      max, profile === 'current' && includeLarge, profile,
+      profile === 'current' ? methods : undefined, runId,
+    ))
   }
 
   const cols = ['#', 'Ticker', 'Market cap', 'ROIC', 'Op. margin Δ (1y)', 'Quality score']
@@ -110,7 +111,8 @@ export default function Screener({
           </div>
         </form>
         {busy && profile !== 'improved' && <Message kind="info">Checking each candidate takes a few seconds. The maximum number of candidates is in Settings.</Message>}
-        <JobProgress job="screen" busy={busy} />
+        <JobProgress key={id} job="screen" runId={id} stopping={stopping} onStop={stop} />
+        {stopped && <Message kind="info">Screening stopped.</Message>}
         {error && <Message kind="error">{error}</Message>}
       </Panel>
 

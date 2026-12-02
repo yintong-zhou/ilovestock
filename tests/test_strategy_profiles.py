@@ -7,11 +7,12 @@ def test_default_and_explicit_profiles(tmp_path):
     from ilovestock.strategy_config import Profile, load_strategies
 
     path = tmp_path / "strategies.toml"
-    assert load_strategies(path).resolve(None) == Profile.CURRENT
+    assert load_strategies(path).resolve(None) == (Profile.CURRENT, None)
     path.write_text('default_profile = "baseline_course"\n', encoding="utf-8")
     settings = load_strategies(path)
-    assert settings.resolve(None) == Profile.BASELINE
-    assert settings.resolve(Profile.IMPROVED) == Profile.IMPROVED
+    assert settings.resolve(None) == (Profile.CURRENT, "yoy")
+    assert settings.resolve(Profile.BASELINE, "qoq") == (Profile.CURRENT, "qoq")
+    assert settings.resolve(Profile.IMPROVED) == (Profile.IMPROVED, None)
 
 
 @pytest.mark.parametrize(
@@ -43,7 +44,7 @@ def test_catalog_rejects_invalid_default_or_toml(tmp_path, override):
         load_strategies(path)
 
 
-def test_invalid_baseline_rules_leave_improved_rules_available(tmp_path):
+def test_legacy_baseline_rules_are_accepted_by_the_catalog(tmp_path):
     from ilovestock.strategy_config import Profile, load_strategies
 
     path = tmp_path / "strategies.toml"
@@ -54,7 +55,5 @@ def test_invalid_baseline_rules_leave_improved_rules_available(tmp_path):
         encoding="utf-8",
     )
     settings = load_strategies(path)
-    assert settings.resolve(None) == Profile.BASELINE
+    assert settings.resolve(None) == (Profile.CURRENT, "yoy")
     assert settings.improved["risk"]["equity_eur"] == 30_000
-    with pytest.raises(ConfigError, match="Indicator windows"):
-        settings.parameters(Profile.BASELINE)

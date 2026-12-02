@@ -9,9 +9,11 @@ import threading
 import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
+from dataclasses import dataclass
 from datetime import date, datetime
 from pathlib import Path
 from typing import Annotated, Literal
+from uuid import UUID
 
 from fastapi import Depends, FastAPI, HTTPException, Request, Response
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
@@ -27,12 +29,12 @@ from ilovestock.eta import estimate_eta
 from ilovestock.export import SOURCES, data_date
 from ilovestock.models import DISCLAIMER, CriterionResult, TickerAnalysis, Verdict
 from ilovestock.plus import PlusRun, Sources, run_plus
-from ilovestock.providers import finviz
+from ilovestock.providers import finviz, proxies
 from ilovestock.providers.base import MarketDataProvider
 from ilovestock.providers.cache import DEFAULT_CACHE_DIR, CachedProvider
 from ilovestock.providers.yahoo import YahooProvider
-from ilovestock.strategy_config import LABELS, Profile, load_strategies
-from ilovestock.strategy_runs import save_run
+from ilovestock.strategy_config import LABELS, Profile, StrategySettings, load_strategies
+from ilovestock.strategy_runs import ArchivedAnalysis, read_analyses, save_run
 
 COOKIE = "ilovestock_session"
 WEB_DIST = Path(__file__).resolve().parents[1] / "static"  # built by `npm run build` in web/
@@ -42,6 +44,7 @@ logger = logging.getLogger(__name__)
 
 
 Pin = Annotated[str, Field(pattern=r"^\d{4,8}$")]  # checked before any PBKDF2 work
+JobKind = Literal["analyze", "screen"]
 
 
 class PinIn(BaseModel):
@@ -68,15 +71,20 @@ class CurrentMethods(BaseModel):
 
 
 class RunOptions(BaseModel):
+    run_id: UUID | None = None
     profile: Profile | None = None
     entry_mode: str | None = None
     growth_basis: str | None = None
 
-    def method_overrides(self, profile: Profile) -> dict:
-        overrides = self.model_dump(include={"entry_mode", "growth_basis"}, exclude_none=True)
-        if overrides and profile != Profile.CURRENT:
-            raise cfgmod.ConfigError("Entry point and Growth basis are available with Current 3Q")
-        return overrides
+    def resolve(self, settings: StrategySettings) -> tuple[Profile, dict[str, str | None]]:
+        profile, growth_basis = settings.resolve(self.profile, self.growth_basis)
+        if profile == Profile.IMPROVED and (
+            self.entry_mode is not None or growth_basis is not None
+        ):
+            raise cfgmod.ConfigError(
+                "Entry point and Growth basis are available with iGrowth Picking"
+            )
+        return profile, {"entry_mode": self.entry_mode, "growth_basis": growth_basis}
 
 
 class AnalyzeIn(RunOptions):
@@ -113,8 +121,19 @@ class ProgressOut(BaseModel):
 class Running(BaseModel):
     """Latest step of the screen and of the analysis running now, polled by the page."""
 
-    screen: ProgressOut | None
-    analyze: ProgressOut | None
+    screen: ProgressOut | None = None
+    analyze: ProgressOut | None = None
+
+
+@dataclass
+class ActiveRun:
+    kind: JobKind
+    step: ProgressOut | None = None
+    stopping: bool = False
+
+
+class RunStopped(Exception):
+    """Unwind a run at its next progress checkpoint."""
 
 
 class LogRow(BaseModel):
@@ -140,6 +159,7 @@ class HistoryRow(BaseModel):
     analyzed_at: str
     data_date: str | None
     ticker: str
+    profile: Literal[Profile.CURRENT] = Profile.CURRENT
     verdict: Verdict
     price: float | None
     entry: float | None
@@ -198,7 +218,8 @@ def create_app(
 
         if not sec_user_agent:
             raise cfgmod.ConfigError(
-                f"Set sec_user_agent in {strategy_path} to an application name and contact email."
+                f"To use iGrowth+, set sec_user_agent in {strategy_path} "
+                'to "iLoveStock YOUR_EMAIL".'
             )
         return PlusSources(sec_user_agent, DEFAULT_CACHE_DIR / "3q-plus")
 
@@ -238,32 +259,53 @@ def create_app(
     cfg_path = config_path or cfgmod.CONFIG_PATH
     log_file = log_path or errorlog.LOG_PATH
     # ponytail: one slot per kind; two analyses at once (two tabs) show the latest step of either
-    running: dict[str, ProgressOut | None] = {"screen": None, "analyze": None}
+    running: dict[JobKind, ProgressOut | None] = {"screen": None, "analyze": None}
     app.state.running = running
+    active_runs: dict[tuple[str | None, UUID], ActiveRun] = {}
+    run_lock = threading.Lock()
 
     @contextmanager
-    def report(kind: str) -> Iterator[Progress]:
-        """Progress callback for one run. At the end the slot is cleared only if it still holds
-        this run's last step: a short Watchlist refresh never wipes a long analysis."""
+    def report(kind: JobKind, request: Request, run_id: UUID | None) -> Iterator[Progress]:
+        """Publish progress and check for Stop between steps of a tracked run."""
         last = None
         started_at = wall()
         phase: tuple[float, int] | None = None
+        key = (request.cookies.get(COOKIE), run_id) if run_id is not None else None
+        job = None
+        if key is not None:
+            with run_lock:
+                if key in active_runs:
+                    raise HTTPException(409, "Run is already active")
+                job = ActiveRun(kind)
+                active_runs[key] = job
 
         def update(text: str, done: int, total: int) -> None:
             nonlocal last, phase
-            if total == 0:
-                phase = None
-            elif total > 0 and (phase is None or phase[1] != total):
-                phase = (clock(), total)
-            last = ProgressOut(text=text, done=done, total=total, started_at=started_at)
-            last._phase = phase
-            running[kind] = last
+            with run_lock:
+                if job is not None and job.stopping:
+                    raise RunStopped
+                if total == 0:
+                    phase = None
+                elif total > 0 and (phase is None or phase[1] != total):
+                    phase = (clock(), total)
+                last = ProgressOut(text=text, done=done, total=total, started_at=started_at)
+                last._phase = phase
+                running[kind] = last
+                if job is not None:
+                    job.step = last
 
         try:
+            if job is not None:
+                update("Starting…", 0, 0)
             yield update
         finally:
-            if running[kind] is last:
-                running[kind] = None
+            with run_lock:
+                if running[kind] is last:
+                    running[kind] = None
+                # Close the cancellation window before the route saves results.
+                stopped = key is not None and active_runs.pop(key).stopping
+            if stopped:
+                raise HTTPException(409, "Run stopped")
 
     def login(response: Response) -> None:
         response.set_cookie(COOKIE, sessions.new(), httponly=True, samesite="strict")
@@ -337,34 +379,40 @@ def create_app(
             settings = load_strategies(strategy_path)
         except cfgmod.ConfigError as e:
             raise HTTPException(422, str(e)) from e
+        default_profile, growth_basis = settings.resolve(None)
         try:
-            default_methods = CurrentMethods.from_config(cfgmod.load(cfg_path))
+            cfg = cfgmod.load(cfg_path, {"growth_basis": growth_basis})
+            default_methods = CurrentMethods.from_config(cfg)
         except (cfgmod.ConfigError, OSError):
-            # Keep the strategy catalog available if Current 3Q's config is invalid.
+            # Keep the strategy catalog available if iGrowth Picking's config is invalid.
             default_methods = None
         return {
-            "default_profile": settings.default_profile,
+            "default_profile": default_profile,
             "profiles": LABELS,
             "edgar_configured": plus_provider is not None or bool(settings.sec_user_agent),
             "default_methods": default_methods,
         }
 
     @app.post("/api/analyze", dependencies=[Depends(session)])
-    def analyze(body: AnalyzeIn) -> AnalyzeOut:
-        with report("analyze") as progress:
+    def analyze(body: AnalyzeIn, request: Request) -> AnalyzeOut:
+        with report("analyze", request, body.run_id) as progress:
             try:
+                proxies.configure(cfgmod.load(cfg_path).proxies)  # every profile, before any fetch
                 settings = load_strategies(strategy_path)
-                profile = settings.resolve(body.profile)
-                overrides = body.method_overrides(profile)
+                profile, overrides = body.resolve(settings)
                 parameters = settings.parameters(profile)
                 cfg = cfgmod.load(cfg_path, overrides) if profile != Profile.IMPROVED else None
                 if body.allow_missing and profile != Profile.CURRENT:
-                    raise ValueError("Allow missing is available with Current 3Q")
+                    raise ValueError("Allow missing is available with iGrowth Picking")
                 tickers = [inputs.normalize(t) for t in body.tickers]
                 if body.finviz_url:
-                    progress("Importing tickers from Finviz", 0, 0)
                     tickers = inputs.merge(
-                        tickers, finviz.screener_tickers(body.finviz_url, MAX_TICKERS)
+                        tickers,
+                        finviz.screener_tickers(
+                            body.finviz_url,
+                            MAX_TICKERS,
+                            before_page=lambda: progress("Importing tickers from Finviz", 0, 0),
+                        ),
                     )
             except finviz.FinvizError as e:
                 logger.exception("Finviz import failed: %s", e)
@@ -382,15 +430,6 @@ def create_app(
                     results = analyze_many(
                         tickers, provider, cfg, today, body.allow_missing, progress
                     )
-                elif profile == Profile.BASELINE:
-                    results = analyze_many(
-                        tickers,
-                        provider,
-                        cfg,
-                        today,
-                        progress=progress,
-                        course=parameters,
-                    )
                 else:
                     improved = run_plus(
                         improved_source(settings.sec_user_agent),
@@ -401,8 +440,10 @@ def create_app(
                     results = []
             except (cfgmod.ConfigError, ValueError) as e:
                 raise HTTPException(422, str(e)) from e
+            except RunStopped:
+                raise
             except Exception as e:
-                label = "3Q+ data" if profile == Profile.IMPROVED else "Benchmark data"
+                label = "iGrowth+ data" if profile == Profile.IMPROVED else "Benchmark data"
                 logger.exception("%s not available: %s", label, e)
                 raise HTTPException(502, f"{label} not available: {e}") from e
         out = AnalyzeOut(
@@ -424,21 +465,21 @@ def create_app(
         if profile == Profile.CURRENT:
             history.append(results, datetime.now(), history_path)
         else:
-            archive_strategy(out.model_dump(mode="json"))
+            archive_strategy({"operation": "analyze", **out.model_dump(mode="json")})
         return out
 
     @app.post("/api/screen", dependencies=[Depends(session)])
-    def screen(body: ScreenIn) -> ScreenOut:
+    def screen(body: ScreenIn, request: Request) -> ScreenOut:
         today = date.today()
         # ponytail: synchronous like /api/analyze; the config's max_candidates bound it
-        with report("screen") as progress:
+        with report("screen", request, body.run_id) as progress:
             try:
+                proxies.configure(cfgmod.load(cfg_path).proxies)  # every profile, before any fetch
                 settings = load_strategies(strategy_path)
-                profile = settings.resolve(body.profile)
-                overrides = body.method_overrides(profile)
+                profile, overrides = body.resolve(settings)
                 parameters = settings.parameters(profile)
                 if body.include_large and profile != Profile.CURRENT:
-                    raise cfgmod.ConfigError("Include large is available with Current 3Q")
+                    raise cfgmod.ConfigError("Include large is available with iGrowth Picking")
                 improved = None
                 methods = None
                 if profile == Profile.IMPROVED:
@@ -460,9 +501,7 @@ def create_app(
                     )
                 else:
                     cfg = cfgmod.load(cfg_path, overrides)
-                    if profile == Profile.CURRENT:
-                        methods = CurrentMethods.from_config(cfg)
-                    options = {"course": parameters} if profile == Profile.BASELINE else {}
+                    methods = CurrentMethods.from_config(cfg)
                     result = screener.screen(
                         provider,
                         cfg,
@@ -470,16 +509,17 @@ def create_app(
                         body.max,
                         progress=progress,
                         include_large=body.include_large,
-                        **options,
                     )
             except (cfgmod.ConfigError, ValueError) as e:
                 raise HTTPException(422, str(e)) from e
             except finviz.FinvizError as e:
                 logger.exception("Screen failed: %s", e)
                 raise HTTPException(422, str(e)) from e
+            except RunStopped:
+                raise
             except Exception as e:
                 logger.exception("Screen failed: %s", e)
-                label = "3Q+ data" if profile == Profile.IMPROVED else "Finviz screener"
+                label = "iGrowth+ data" if profile == Profile.IMPROVED else "Finviz screener"
                 raise HTTPException(502, f"{label} not available: {e}") from e
         out = ScreenOut(
             disclaimer=DISCLAIMER,
@@ -492,11 +532,19 @@ def create_app(
             **vars(result),
         )
         if profile != Profile.CURRENT:
-            archive_strategy(out.model_dump(mode="json"))
+            archive_strategy({"operation": "screen", **out.model_dump(mode="json")})
         return out
 
+    @app.post("/api/progress/{run_id}/stop", status_code=204, dependencies=[Depends(session)])
+    def stop_run(run_id: UUID, request: Request) -> None:
+        with run_lock:
+            job = active_runs.get((request.cookies.get(COOKIE), run_id))
+            if job is None:
+                raise HTTPException(404, "Run is no longer active")
+            job.stopping = True
+
     @app.get("/api/progress", dependencies=[Depends(session)])
-    def progress() -> Running:
+    def progress(request: Request, run_id: UUID | None = None) -> Running:
         def with_eta(step: ProgressOut | None) -> ProgressOut | None:
             if step is None:
                 return None
@@ -505,7 +553,11 @@ def create_app(
                 update={"eta_seconds": estimate_eta(started, clock(), step.done, step.total)}
             )
 
-        return Running(**{kind: with_eta(step) for kind, step in running.items()})
+        with run_lock:
+            if run_id is not None:
+                job = active_runs.get((request.cookies.get(COOKIE), run_id))
+                return Running(**({job.kind: with_eta(job.step)} if job else {}))
+            return Running(**{kind: with_eta(step) for kind, step in running.items()})
 
     @app.get("/api/log", dependencies=[Depends(session)])
     def log_rows() -> LogOut:
@@ -520,6 +572,10 @@ def create_app(
     @app.get("/api/history", dependencies=[Depends(session)])
     def history_rows() -> list[HistoryRow]:
         return history.read(history_path)
+
+    @app.get("/api/history/archived", dependencies=[Depends(session)])
+    def archived_history() -> list[ArchivedAnalysis]:
+        return read_analyses(runs_path)
 
     @app.patch("/api/history/{row_id}", dependencies=[Depends(session)])
     def history_edit(row_id: str, changes: dict) -> HistoryRow:

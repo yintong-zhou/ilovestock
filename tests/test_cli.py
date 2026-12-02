@@ -115,13 +115,13 @@ def test_analyze_detail_shows_criteria(offline):
         assert text in result.output
 
 
-def test_baseline_profile_uses_yoy_and_its_own_run_archive(offline):
+def test_baseline_alias_runs_picking_with_yoy(offline):
     result = runner.invoke(cli.app, ["analyze", "HZO", "--profile", "baseline_course", "--detail"])
     assert result.exit_code == 0, result.output
-    assert "3Q Course (YoY)" in result.output
+    assert "iGrowth Picking" in result.output
     assert "Sales growth YOY" in result.output
-    assert not (offline / "history.csv").exists()
-    assert len(list((offline / "strategy-runs").glob("*baseline_course*.json"))) == 1
+    assert "DMI 18d" in result.output
+    assert (offline / "history.csv").exists()
 
 
 @pytest.mark.parametrize("args", [["analyze", "HZO"], ["screen"]])
@@ -275,15 +275,23 @@ def test_screen_saves_watchlist(offline, monkeypatch):
     assert DISCLAIMER in result.output.replace("\n", " ")
 
 
-def test_current_scan_handoff_preserves_profile_under_another_default(offline, monkeypatch):
+def test_picking_screen_handoff_preserves_profile_and_growth_basis(offline, monkeypatch):
     (offline / "strategies.toml").write_text('default_profile = "improved"\n', encoding="utf-8")
     hit = ScreenHit("ABCD", "1,240M (small)", Quality(31.2, 18.1, 14.0, 4.1), 96.0, 2, 3)
-    monkeypatch.setattr(cli.screener, "screen", lambda *a, **k: ScreenResult(1, 1, [], [hit]))
+
+    def screen(provider, cfg, *args):
+        assert cfg.growth_basis == "yoy"
+        return ScreenResult(1, 1, [], [hit])
+
+    monkeypatch.setattr(cli.screener, "screen", screen)
+    out = offline / "w.txt"
     result = runner.invoke(
-        cli.app, ["screen", "--profile", "current", "--out", str(offline / "watchlist.txt")]
+        cli.app,
+        ["screen", "--profile", "current", "--growth-basis", "yoy", "--out", str(out)],
     )
     assert result.exit_code == 0, result.output
-    assert "ilovestock analyze --profile current --watchlist" in result.output
+    expected = "ilovestock analyze --profile current --growth-basis yoy --watchlist"
+    assert expected in result.output.replace("\n", "")
 
 
 def test_screen_failure_is_logged(offline, monkeypatch, caplog):
@@ -301,3 +309,22 @@ def test_screen_max_is_bounded():
     result = runner.invoke(cli.app, ["screen", "--max", "51"])
     assert result.exit_code == 2
     assert "1<=x<=50" in result.output or "less than or equal to 50" in result.output
+
+
+@pytest.mark.parametrize("command", [["analyze", "HZO"], ["screen"]])
+def test_invalid_proxies_stop_an_improved_run(tmp_path, command):
+    path = tmp_path / "c.toml"
+    path.write_text('[network]\nproxies = ["socks5://x:1"]\n')
+    result = runner.invoke(cli.app, [*command, "--profile", "improved", "--config", str(path)])
+    assert result.exit_code != 0 and "proxies entry 1" in result.output
+
+
+def test_cli_run_loads_the_proxies(tmp_path, offline, monkeypatch):
+    path = tmp_path / "c.toml"
+    path.write_text('[network]\nproxies = ["http://a:1"]\n')
+    calls = []
+    monkeypatch.setattr(
+        "ilovestock.providers.proxies.configure", lambda urls: calls.append(tuple(urls))
+    )
+    runner.invoke(cli.app, ["analyze", "HZO", "--config", str(path)])
+    assert calls == [("http://a:1",)]

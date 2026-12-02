@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 
 import { api, ApiError } from './api'
 import { Button, Message } from './components'
@@ -13,7 +13,8 @@ import Watchlist from './pages/Watchlist'
 import PinScreen from './PinScreen'
 import Sidebar from './Sidebar'
 import { parseHash } from './strategy'
-import type { AnalyzeOut, PinStatus, Profile, RunMethodOverrides, ScreenOut, Strategies } from './types'
+import type { AnalyzeOut, PinStatus, ScreenOut, Strategies } from './types'
+import { useRun } from './useRun'
 
 export default function App() {
   const [status, setStatus] = useState<PinStatus | null>(null)
@@ -21,14 +22,6 @@ export default function App() {
   const [{ page, arg, profile, methods }, setRoute] = useState(() => parseHash(window.location.hash))
   const [strategies, setStrategies] = useState<Strategies | null>(null)
   const [strategyError, setStrategyError] = useState('')
-  // Latest analysis of this session: the Analysis page keeps it while you visit other pages.
-  const [lastRun, setLastRun] = useState<AnalyzeOut | null>(null)
-  const [lastScreen, setLastScreen] = useState<ScreenOut | null>(null)
-  // A screen takes minutes, so it runs here, not in the page: leaving the page keeps it busy
-  // (no second search in parallel), and a result landing after Lock belongs to an ended session.
-  const [screening, setScreening] = useState(false)
-  const [screenError, setScreenError] = useState('') // here too: a failure may land on another page
-  const locks = useRef(0)
 
   const refresh = useCallback(() => {
     api.pinStatus().then((nextStatus) => {
@@ -55,6 +48,9 @@ export default function App() {
     },
     [refresh],
   )
+  // Keep the runs and their Stop controls available when navigating between pages.
+  const analysisRun = useRun<AnalyzeOut>(onApiError)
+  const screenRun = useRun<ScreenOut>(onApiError)
 
   const unlocked = status?.unlocked
   useEffect(() => {
@@ -75,24 +71,6 @@ export default function App() {
     return () => { active = false }
   }, [unlocked, onApiError])
 
-  const runScreen = useCallback(
-    async (max: number, includeLarge: boolean, selected?: Profile, methodOverrides?: RunMethodOverrides) => {
-      const session = locks.current
-      setScreening(true)
-      setScreenError('')
-      try {
-        const out = await api.screen(max, includeLarge, selected, methodOverrides)
-        if (session === locks.current) setLastScreen(out)
-      } catch (e) {
-        if (session === locks.current) setScreenError((e as Error).message)
-        onApiError(e)
-      } finally {
-        if (session === locks.current) setScreening(false)
-      }
-    },
-    [onApiError],
-  )
-
   if (error) {
     return (
       <main className="grid min-h-screen place-items-center p-4">
@@ -111,13 +89,10 @@ export default function App() {
 
   async function lock() {
     await api.lock()
-    setLastRun(null) // locked means nothing stays on screen or in page memory
-    setLastScreen(null)
+    analysisRun.reset()
+    screenRun.reset()
     setStrategies(null)
     setStrategyError('')
-    setScreenError('')
-    locks.current += 1
-    setScreening(false)
     refresh()
   }
 
@@ -130,14 +105,14 @@ export default function App() {
           <Message kind="error">Could not load strategy settings. {strategyError}</Message>
         )}
         {page === 'dashboard' && <Dashboard onApiError={onApiError} />}
-        {page === 'portfolio' && <Portfolio />}
+        {page === 'portfolio' && <Portfolio onApiError={onApiError} />}
         {page === 'screener' && (
-          <Screener result={lastScreen} busy={screening} error={screenError} onSearch={runScreen} strategies={strategies} />
+          <Screener job={screenRun} strategies={strategies} />
         )}
         {page === 'analysis' && (
           <Analysis key={`${arg}/${profile ?? ''}/${methods?.entry_mode ?? ''}/${methods?.growth_basis ?? ''}`}
             initialTickers={arg} initialProfile={profile} initialMethods={methods}
-            strategies={strategies} run={lastRun} onRun={setLastRun} onApiError={onApiError} />
+            strategies={strategies} job={analysisRun} onApiError={onApiError} />
         )}
         {page === 'history' && <History ticker={arg} onApiError={onApiError} />}
         {page === 'watchlist' && <Watchlist onApiError={onApiError} />}

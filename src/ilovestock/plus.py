@@ -1,8 +1,9 @@
-"""Shared 3Q+ evaluation for Analysis and Screener."""
+"""Shared iGrowth+ evaluation for Analysis and Screener."""
 
 import logging
 import math
 from collections import Counter
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import date, datetime, time, timedelta
 from statistics import median
@@ -42,7 +43,14 @@ logger = logging.getLogger(__name__)
 class Sources(Protocol):
     def history(self, ticker: str) -> pd.DataFrame: ...
 
-    def sample(self, per_band: int, allow_micro: bool, as_of: date) -> dict[str, str]: ...
+    def sample(
+        self,
+        per_band: int,
+        allow_micro: bool,
+        as_of: date,
+        *,
+        check_progress: Callable[[], None] | None = None,
+    ) -> dict[str, str]: ...
 
     def snapshot(self, ticker: str, as_of: date, *, cutoff: datetime) -> Snapshot: ...
 
@@ -383,7 +391,7 @@ def _fx(source: Sources, session: date) -> float | None:
             value = float(eligible.iloc[-1])
             return value if math.isfinite(value) and value > 0 else None
     except Exception:
-        logger.warning("3Q+ exchange rate unavailable", exc_info=True)
+        logger.warning("iGrowth+ exchange rate unavailable", exc_info=True)
     return None
 
 
@@ -398,7 +406,7 @@ def run_plus(
 ) -> PlusRun:
     observed = (now or datetime.now(NY)).astimezone(NY)
     if progress:
-        progress("Loading 3Q+ benchmark and sample", 0, 0)
+        progress("Loading iGrowth+ benchmark", 0, 0)
     last_day = observed.date()
     if observed < session_close(last_day):
         last_day -= timedelta(days=1)
@@ -408,9 +416,20 @@ def run_plus(
     session = benchmark.index[-1].date()
     cutoff = session_close(session)
     u = cfg["universe"]
-    sample = source.sample(u["sample_per_band"], u["allow_micro_caps"], session)
+
+    def sample_progress() -> None:
+        if progress:
+            progress("Loading iGrowth+ sample", 0, 0)
+
+    sample_progress()
+    sample = source.sample(
+        u["sample_per_band"],
+        u["allow_micro_caps"],
+        session,
+        check_progress=sample_progress if progress else None,
+    )
     if not sample:
-        raise DataError("The Finviz 3Q+ sample is empty")
+        raise DataError("The Finviz iGrowth+ sample is empty")
     requested = list(dict.fromkeys(tickers if tickers is not None else sample))
     symbols = list(dict.fromkeys([*sample, *requested]))
     coverage: list[str] = []
@@ -418,7 +437,9 @@ def run_plus(
     rows: dict[str, PlusResult] = {}
     for i, ticker in enumerate(symbols):
         if progress:
-            progress(f"Checking 3Q+ data for {ticker} ({i + 1} of {len(symbols)})", i, len(symbols))
+            progress(
+                f"Checking iGrowth+ data for {ticker} ({i + 1} of {len(symbols)})", i, len(symbols)
+            )
         try:
             stock = _stock(source, ticker, benchmark, session, observed.date(), cutoff, cfg)
             stock_data[ticker] = stock
@@ -426,7 +447,7 @@ def run_plus(
             if ticker in sample and any(r.code == "U-01_MISSING_DATA" for r in stock.row.universe):
                 coverage.append(f"{ticker}: point-in-time classification unavailable")
         except Exception as exc:
-            logger.warning("3Q+ data unavailable", exc_info=True, extra={"ticker": ticker})
+            logger.warning("iGrowth+ data unavailable", exc_info=True, extra={"ticker": ticker})
             rows[ticker] = PlusResult(ticker, error=str(exc))
             if ticker in sample:
                 coverage.append(f"{ticker}: data retrieval failed")
@@ -445,10 +466,10 @@ def run_plus(
         if stock.row.sector and ret is not None:
             by_sector.setdefault(stock.row.sector, []).append(ret)
     sector_medians = {key: median(returns) for key, returns in by_sector.items()}
-    if progress:
-        progress("Scoring and checking entry setups", len(symbols), len(symbols))
     eligible = []
     for stock in stock_data.values():
+        if progress:
+            progress("Scoring and checking entry setups", len(symbols), len(symbols))
         if not stock.liquid or _has_failed(stock.row.knockouts):
             continue
         if not coverage:
@@ -464,6 +485,8 @@ def run_plus(
         any(code.endswith("_MISSING_DATA") for code in row.entry_reasons) for row in primaries
     )
     next_session = sessions(session + timedelta(days=1), session + timedelta(days=10))[0].date()
+    if progress:
+        progress("Checking position sizes", len(symbols), len(symbols))
     fx = (
         _fx(source, session)
         if any(s.row.signal and not s.row.entry_reasons for s in eligible)

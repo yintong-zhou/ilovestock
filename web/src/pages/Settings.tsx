@@ -106,7 +106,7 @@ export default function Settings({ onApiError }: { onApiError: (e: unknown) => v
     if (!cfg) return
     try {
       setCfg(await api.putConfig(cfg))
-      setMsg({ kind: 'info', text: 'Current 3Q settings saved.' })
+      setMsg({ kind: 'info', text: 'Settings saved.' })
     } catch (err) {
       setMsg({ kind: 'error', text: (err as Error).message })
       onApiError(err)
@@ -116,7 +116,7 @@ export default function Settings({ onApiError }: { onApiError: (e: unknown) => v
   return (
     <>
       <PageHeader title="Settings">
-        Configure Current 3Q here. The course and 3Q+ profile rules live in <code>strategies.toml</code>.
+        Configure iGrowth Picking and the network here. The iGrowth+ profile rules live in <code>strategies.toml</code>.
       </PageHeader>
       <PinForm onApiError={onApiError} />
       {cfg && (
@@ -134,6 +134,14 @@ export default function Settings({ onApiError }: { onApiError: (e: unknown) => v
               </div>
             </Panel>
           ))}
+          <Panel title="Network">
+            <Field label="Proxies (one URL per line)"
+              hint="Finviz and Yahoo use these in order; on errors the next one. If every proxy fails, the request goes direct and those sites see your IP (each switch is in the error log). SEC EDGAR always connects directly.">
+              <textarea className={inputClass} rows={4} spellCheck={false}
+                placeholder="http://user:pass@host:8080" value={cfg.proxies.join('\n')}
+                onChange={(e) => setCfg({ ...cfg, proxies: e.target.value.split('\n') })} />
+            </Field>
+          </Panel>
           <div className="flex flex-wrap items-center gap-4">
             <Button type="submit">Save settings</Button>
           </div>

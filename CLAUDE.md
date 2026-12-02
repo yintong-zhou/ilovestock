@@ -58,8 +58,14 @@ CachedProvider(FinvizProvider(YahooProvider()))
     source in `Fundamentals.sources`. A failed fetch from either source sets `Fundamentals.note`.
   - **Note semantics:** a non-empty `note` means "fetch error". `CachedProvider` does not cache
     that snapshot and the screener lists the ticker under `errors`, not as failing the rules.
-  - **Page cache:** the `finviz` lib caches quote pages forever in `finviz.main_func.STOCK_PAGE`.
-    The provider pops the entry after each call.
+  - **Quote pages:** `get_stock()` fetches the page itself, through the proxies with TLS verified
+    (the lib uses `verify=False`), puts it in `finviz.main_func.STOCK_PAGE` for the lib's parser
+    and pops it afterwards. Tests patch `ilovestock.providers.finviz.get_stock`.
+- `providers/proxies.py`: config `[network] proxies` for Finviz and Yahoo. They are tried in
+  order, a failing proxy cools down for 10 minutes, and the last attempt goes direct. Every
+  run entry point (CLI and API `analyze` / `screen`) calls `configure()`. Yahoo reads go through
+  `call_yahoo()`, which shows yfinance's hidden network errors only while the read runs. SEC
+  EDGAR always connects direct.
 - `providers/cache.py`:
   - One file per day in `~/.cache/ilovestock/`.
   - Price files are tagged with the New York session (`-open` before the close, so they are

@@ -45,10 +45,10 @@ function Hero() {
         transition={{ duration: 0.5, ease: 'easeOut' }}
       >
         <h1 className="text-3xl leading-tight text-navy sm:text-4xl lg:text-[2.75rem]">
-          Three strategies for screening US stocks
+          Two strategies for screening US stocks
         </h1>
         <p className="mt-6 max-w-[62ch] text-lg">
-          Choose a strategy in Analysis or Screener. Try the 3Q+ example to see how a stock earns its score,
+          Choose a strategy in Analysis or Screener. Try the iGrowth+ example to see how a stock earns its score,
           how market conditions affect entries, and what needs to happen at the next open.
         </p>
         <p className="mt-4 max-w-[62ch] text-muted">
@@ -111,7 +111,7 @@ function Method() {
           Each profile combines company fundamentals with price action. The profiles differ in how they screen
           companies and what they require before showing an entry.
         </p>
-        <div className="mt-10 grid gap-6 md:grid-cols-3">
+          <div className="mt-10 grid gap-6 md:grid-cols-2">
           {STRATEGIES.map(({ name, description }) => (
             <div className="border-t border-rule pt-4" key={name}>
               <h3 className="text-xl text-navy">{name}</h3>
@@ -134,13 +134,13 @@ function Plan() {
       <div>
         <h2 className={`${h2} max-w-[24ch] text-navy`}>From setup to position size</h2>
         <p className="mt-4 max-w-[62ch]">
-          The 3Q profiles show a reference entry, stop, target and share count. With 3Q+, an entry candidate comes
+          iGrowth Picking shows an entry, stop, target and share count. An iGrowth+ entry candidate comes
           with a price limit for the next open, a stop and an indicative size based on your capital in EUR.
         </p>
         <ul className="mt-6 max-w-[62ch] space-y-2">
           {[
             'Position size depends on the distance to the stop and the capital you set.',
-            '3Q+ also caps size for liquidity and potential gaps.',
+            'iGrowth+ also caps size for liquidity and potential gaps.',
           ].map((t) => (
             <li key={t} className="flex gap-2">
               <svg aria-hidden viewBox="0 0 20 20" className="mt-1.5 size-4 shrink-0 text-teal">
@@ -164,7 +164,7 @@ function Screener() {
         <div>
           <h2 className={`${h2} max-w-[24ch] text-navy`}>Build a shortlist with the same strategy</h2>
           <p className="mt-4 max-w-[62ch]">
-            3Q+ screens a sample of US-listed companies. See which stocks were excluded, how the others scored,
+            iGrowth+ screens a sample of US-listed companies. See which stocks were excluded, how the others scored,
             and which have an entry signal.
           </p>
           <p className="mt-4 max-w-[62ch]">
@@ -173,7 +173,7 @@ function Screener() {
           </p>
         </div>
         <table className="w-full text-left">
-            <caption className="pb-2 text-left text-sm text-muted">Illustrative 3Q+ shortlist</caption>
+            <caption className="pb-2 text-left text-sm text-muted">Illustrative iGrowth+ shortlist</caption>
             <thead className="border-b border-rule text-sm text-muted">
               <tr>
                 <th className="py-2 font-semibold">Stock</th>
@@ -305,7 +305,7 @@ function Ways() {
         <div className="max-w-[62ch] space-y-3">
           <p>Install iLoveStock from the repository. You need Python 3.11 or later and Node.js to build the web interface.</p>
           <p>
-            For 3Q+, add a contact email to identify requests to SEC EDGAR.
+            For iGrowth+, add a contact email to identify requests to SEC EDGAR.
             {' '}<a className="font-semibold text-navy underline underline-offset-4" href={`${REPO}#choose-a-strategy`}>Read the strategy setup</a>.
           </p>
         </div>
@@ -322,13 +322,13 @@ const LIMITS = [
   ],
   [
     'Data can be wrong, late or missing',
-    'iLoveStock uses Finviz and Yahoo Finance. 3Q+ also uses dated quarterly filings from SEC EDGAR. Each result identifies missing data.',
+    'iLoveStock uses Finviz and Yahoo Finance. iGrowth+ also uses dated quarterly filings from SEC EDGAR. Each result identifies missing data.',
   ],
   [
     'Scraping may break a site’s terms',
     'Scraping Finviz may violate its terms of service. Use iLoveStock only if you accept that.',
   ],
-  ['US stocks and currency', 'Share prices are in USD. 3Q+ reports position value and risk in EUR.'],
+  ['US stocks and currency', 'Share prices are in USD. iGrowth+ reports position value and risk in EUR.'],
   [
     'Screening and analysis',
     'The app provides screening and analysis. You place and manage orders with your broker.',

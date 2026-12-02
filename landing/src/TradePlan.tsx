@@ -124,7 +124,7 @@ export default function TradePlan() {
         </motion.text>
       </svg>
       <figcaption className="mt-2 text-sm text-muted">
-        Illustrative 3Q trade plan.
+        Illustrative iGrowth Picking trade plan.
       </figcaption>
     </figure>
   )

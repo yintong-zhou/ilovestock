@@ -1,16 +1,37 @@
-import { PageHeader, Panel } from '../components'
+import { useEffect, useState } from 'react'
 
-export default function Portfolio() {
+import AnalysisSummaryTable from '../AnalysisSummaryTable'
+import { api } from '../api'
+import { Message, PageHeader, Panel } from '../components'
+import { latestByTicker } from '../format'
+import type { ArchivedAnalysis, HistoryRow } from '../types'
+
+export default function Portfolio({ onApiError }: { onApiError: (e: unknown) => void }) {
+  const [rows, setRows] = useState<(HistoryRow | ArchivedAnalysis)[] | null>(null)
+  const [error, setError] = useState('')
+
+  useEffect(() => {
+    Promise.all([api.history(), api.archivedAnalyses()]).then(
+      ([history, archive]) => setRows(latestByTicker([...history, ...archive])),
+      (e: Error) => {
+        setError(e.message)
+        onApiError(e)
+      },
+    )
+  }, [onApiError])
+
   return (
     <>
-      <PageHeader title="Portfolio">Positions you hold and when to sell them.</PageHeader>
-      <Panel title="Not available yet">
-        <p className="max-w-[65ch] text-muted">
-          Portfolio tracking is planned for phase 2: open positions, hold or sell signals, trailing
-          stops, exposure per sector and pauses after losses. This version analyzes stocks you do
-          not own yet: use Analysis.
-        </p>
-      </Panel>
+      <PageHeader title="Portfolio">Latest saved analysis per ticker.</PageHeader>
+      {error && <Message kind="error">{error}</Message>}
+      {!rows && !error && <p role="status" className="text-muted">Loading saved analyses…</p>}
+      {rows && (
+        <Panel>
+          {rows.length ? <AnalysisSummaryTable rows={rows} /> : (
+            <p className="text-muted">No saved analyses. <a href="#analysis" className="text-teal-tint hover:underline">Analyze a ticker</a></p>
+          )}
+        </Panel>
+      )}
     </>
   )
 }

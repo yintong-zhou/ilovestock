@@ -4,10 +4,14 @@ from datetime import date
 
 import pandas as pd
 import pytest
+import requests
+import yfinance as yf
+from curl_cffi.requests import exceptions as curl_errors
+from yfinance.exceptions import YFPricesMissingError
 
 from ilovestock.models import Fundamentals
-from ilovestock.providers import finviz
-from ilovestock.providers.base import HISTORY_PERIOD
+from ilovestock.providers import finviz, proxies
+from ilovestock.providers.base import HISTORY_PERIOD, DataError
 from ilovestock.providers.cache import CachedProvider, session_tag
 from ilovestock.providers.yahoo import YahooProvider, drop_partial_bar, session_end
 from tests.conftest import FIX, FakeTicker, raw_history
@@ -160,7 +164,7 @@ def test_finviz_failure_falls_back_never_guesses(fake_yf, monkeypatch, caplog):
     def boom(_):
         raise RuntimeError("page changed")
 
-    monkeypatch.setattr(finviz.finviz, "get_stock", boom)
+    monkeypatch.setattr(finviz, "get_stock", boom)
     f = finviz.FinvizProvider(YahooProvider(), TODAY).fundamentals("HZO")
     assert f.roe_pct == pytest.approx(0.497) and f.sources["roe_pct"] == "Yahoo"
     assert f.inst_own_pct == pytest.approx(84.632003) and f.sources["inst_own_pct"] == "Yahoo"
@@ -189,6 +193,8 @@ def test_screener_paginates(monkeypatch):
     }
 
     class Resp:
+        status_code = 200
+
         def __init__(self, text):
             self.text = text
 
@@ -196,9 +202,9 @@ def test_screener_paginates(monkeypatch):
             pass
 
     def get(url, params, **_):
-        return Resp(pages.get(params["r"], "<html></html>"))
+        return Resp(pages.get(params["r"], f"{finviz.SCREENER_MARK}</title>"))
 
-    monkeypatch.setattr(finviz.requests, "get", get)
+    monkeypatch.setattr(proxies.requests, "get", get)
     tickers = finviz.screener_tickers("https://finviz.com/screener.ashx?v=111&f=cap_small")
     assert len(tickers) == 40 and tickers[20] == "ARDX"
 
@@ -216,6 +222,8 @@ def fake_pages(monkeypatch, pages: dict[int, str]) -> list[int]:
     calls = []
 
     class Resp:
+        status_code = 200
+
         def __init__(self, text):
             self.text = text
 
@@ -224,9 +232,9 @@ def fake_pages(monkeypatch, pages: dict[int, str]) -> list[int]:
 
     def get(url, params, **_):
         calls.append(params["r"])
-        return Resp(pages.get(params["r"], "<html></html>"))
+        return Resp(pages.get(params["r"], f"{finviz.SCREENER_MARK}</title>"))
 
-    monkeypatch.setattr(finviz.requests, "get", get)
+    monkeypatch.setattr(proxies.requests, "get", get)
     return calls
 
 
@@ -239,7 +247,7 @@ def cap_page(first: int, total: int, rows: list[tuple[str, str]]) -> str:
 
     The recorded pages are sorted by ticker, so sorted-by-cap pages are built here.
     """
-    return f"#{first} / {total} Total" + "".join(
+    return f"{finviz.SCREENER_MARK}</title>#{first} / {total} Total" + "".join(
         f'<div data-row-key="{t}"><div data-column-id="row">{first + i}</div>'
         f'<a href="/quote?t={t}&amp;b=1"></a><div data-column-id="marketCap">{cap}</div></div>'
         for i, (t, cap) in enumerate(rows)
@@ -279,7 +287,7 @@ def test_screener_rows_refuse_a_page_starting_elsewhere(monkeypatch):
     [
         (re.sub(r"#\d+ / \d+ Total", "", P1), "result count not found"),  # would stop at page 1
         (P1.replace('data-row-key="AADX"', 'data-row-key="?"'), "rows not recognized"),
-        ("<html></html>", "no rows"),  # no match, or a page we cannot read
+        (f"{finviz.SCREENER_MARK}</title>", "no rows"),  # no match, or a page we cannot read
     ],
     ids=["no-count", "row-missed", "empty"],
 )
@@ -338,12 +346,13 @@ def test_screener_too_large_stops_after_first_page(monkeypatch):
     calls = []
 
     class Resp:
+        status_code = 200
         text = (FIX / "finviz_screener_p1.html").read_text(encoding="utf-8")  # 261 results
 
         def raise_for_status(self):
             pass
 
-    monkeypatch.setattr(finviz.requests, "get", lambda *a, **k: calls.append(1) or Resp())
+    monkeypatch.setattr(proxies.requests, "get", lambda *a, **k: calls.append(1) or Resp())
     with pytest.raises(finviz.TooManyResults, match="261 results") as exc:
         finviz.screener_tickers("https://finviz.com/screener.ashx?v=111", max_results=50)
     assert exc.value.total == 261
@@ -415,11 +424,12 @@ def test_yahoo_failure_is_noted_and_not_cached(fake_yf, fake_finviz, monkeypatch
 def test_finviz_page_refetched_each_call(fake_yf, monkeypatch):
     monkeypatch.setattr(finviz.finviz.main_func, "STOCK_PAGE", {})
     pages = iter([{"ROE": "1%"}, {"ROE": "2%"}])
+    monkeypatch.setattr(finviz.proxies, "fetch", lambda *a, **k: next(pages))
 
     def lib_get_stock(t):  # like the lib: downloads only if the ticker is not cached yet
         cache = finviz.finviz.main_func.STOCK_PAGE
         if t not in cache:
-            cache[t] = next(pages)
+            raise AssertionError("the lib would download the page itself, unverified")
         return cache[t]
 
     monkeypatch.setattr(finviz.finviz, "get_stock", lib_get_stock)
@@ -441,3 +451,150 @@ def test_finviz_fetch_date_follows_the_clock(fake_yf, fake_finviz, monkeypatch):
     assert p.fundamentals("HZO").fetched == date(2026, 10, 20)
     Clock.day = date(2026, 10, 21)
     assert p.fundamentals("HZO").fetched == date(2026, 10, 21)
+
+
+# --- Finviz through the proxies (TLS verified, block pages detected)
+
+QUOTE_HTML = (
+    '<html><table><tr class="table-dark-row"><td class="snapshot-td2">Market Cap</td>'
+    '<td class="snapshot-td2">1.2B</td></tr></table></html>'
+)
+
+
+def http(monkeypatch, pages):
+    """requests.get answering pages(proxy, url) -> html; returns [(proxy, kwargs)] per call."""
+    calls = []
+
+    def get(url, proxies=None, **kw):
+        p = proxies and proxies["https"]
+        calls.append((p, kw))
+        r = requests.Response()
+        r.status_code, r.url, r._content = 200, url, pages(p, url).encode()
+        return r
+
+    monkeypatch.setattr("ilovestock.providers.proxies.requests.get", get)
+    return calls
+
+
+@pytest.fixture
+def no_proxies():
+    yield
+    proxies.configure([])
+
+
+def test_quote_fetch_verifies_tls_and_has_timeout(monkeypatch, no_proxies):
+    calls = http(monkeypatch, lambda p, url: QUOTE_HTML)
+    assert finviz.get_stock("AAPL")["Market Cap"] == "1.2B"
+    ((_, kw),) = calls
+    assert kw.get("verify", True) is True and kw["timeout"] == proxies.TIMEOUT
+    assert kw["params"] == {"t": "AAPL"}
+    assert "AAPL" not in finviz.finviz.main_func.STOCK_PAGE
+
+
+def test_quote_block_page_sets_note_not_cached(fake_yf, monkeypatch, tmp_path, no_proxies):
+    http(monkeypatch, lambda p, url: "<html>Please complete the captcha</html>")
+    p = CachedProvider(finviz.FinvizProvider(YahooProvider(), TODAY), tmp_path)
+    f = p.fundamentals("HZO")
+    assert "Finviz error" in f.note and f.sources["roe_pct"] == "Yahoo"
+    assert not list(tmp_path.glob("*.json"))
+
+
+def test_quote_block_page_on_proxy_switches(monkeypatch, no_proxies):
+    proxies.configure(["http://p1:1"])
+    calls = http(monkeypatch, lambda p, url: "<html>blocked</html>" if p else QUOTE_HTML)
+    assert finviz.get_stock("AAPL")["Market Cap"] == "1.2B"
+    assert [p for p, _ in calls] == ["http://p1:1", None]
+
+
+def test_screener_zero_matches_no_switch(monkeypatch, no_proxies):
+    proxies.configure(["http://p1:1"])
+    calls = http(monkeypatch, lambda p, url: "<title>Stock Screener - Overview</title>")
+    for _ in range(2):
+        with pytest.raises(finviz.FinvizError):
+            list(finviz.screener_rows(SORTED_URL))
+    assert [p for p, _ in calls] == ["http://p1:1", "http://p1:1"]  # p1 never cooled down
+
+
+def test_screener_block_page_on_proxy_switches(monkeypatch, no_proxies):
+    proxies.configure(["http://p1:1"])
+    calls = http(monkeypatch, lambda p, url: "<html>blocked</html>" if p else P1)
+    with pytest.raises(finviz.TooManyResults):  # P1 has 261 results: the real page was read
+        finviz.screener_tickers("https://finviz.com/screener.ashx?v=111", max_results=50)
+    assert [p for p, _ in calls] == ["http://p1:1", None]
+
+
+def test_screener_block_page_direct_is_finviz_error(monkeypatch, no_proxies):
+    http(monkeypatch, lambda p, url: "<html>blocked</html>")
+    with pytest.raises(finviz.FinvizError, match="not a Finviz screener page"):
+        finviz.screener_tickers("https://finviz.com/screener.ashx?v=111")
+
+
+# --- Yahoo through the proxies
+
+
+def dead_first_proxy(monkeypatch, attr):
+    """FakeTicker whose `attr` fails on the first read with a dead-proxy error."""
+    seen = []
+
+    class Ticker(FakeTicker):
+        def __getattribute__(self, name):
+            if name == attr:
+                seen.append(yf.config.network.proxy)
+                if len(seen) == 1:
+                    raise curl_errors.ConnectionError("proxy refused")
+            return super().__getattribute__(name)
+
+    monkeypatch.setattr("ilovestock.providers.yahoo.yf.Ticker", Ticker)
+    return seen
+
+
+def test_yahoo_history_fails_over_on_dead_proxy(monkeypatch, no_proxies):
+    proxies.configure(["http://p1:1"])
+    seen = dead_first_proxy(monkeypatch, "history")
+    assert not YahooProvider().history("HZO").empty
+    assert seen == [{"http": "http://p1:1", "https": "http://p1:1"}, {}]
+
+
+def test_yahoo_info_fails_over_on_dead_proxy(monkeypatch, no_proxies):
+    proxies.configure(["http://p1:1"])
+    seen = dead_first_proxy(monkeypatch, "info")
+    assert YahooProvider().fundamentals("HZO").roe_pct == pytest.approx(0.497)
+    assert seen[:2] == [{"http": "http://p1:1", "https": "http://p1:1"}, {}]
+
+
+def test_yahoo_delisted_still_data_error(monkeypatch, no_proxies):
+    class Ticker(FakeTicker):
+        def history(self, **_):
+            raise YFPricesMissingError("XYZ", "")
+
+    monkeypatch.setattr("ilovestock.providers.yahoo.yf.Ticker", Ticker)
+    with pytest.raises(DataError, match="XYZ: no prices from Yahoo"):
+        YahooProvider().history("XYZ")
+
+
+def test_cache_writes_use_a_temp_file_per_write(tmp_path, monkeypatch):
+    """Two threads of one process writing the same entry must not share a temp file."""
+    from ilovestock.providers import cache
+
+    temps = []
+
+    def write(p):
+        temps.append(p)
+        p.write_text("x")
+
+    cache._replace(tmp_path / "a.json", write)
+    cache._replace(tmp_path / "a.json", write)
+    assert temps[0] != temps[1]
+    assert [p.name for p in tmp_path.iterdir()] == ["a.json"]
+
+
+def test_cache_failed_write_leaves_no_temp_file(tmp_path):
+    from ilovestock.providers import cache
+
+    def boom(p):
+        p.write_text("half")
+        raise OSError("disk full")
+
+    with pytest.raises(OSError):
+        cache._replace(tmp_path / "a.json", boom)
+    assert list(tmp_path.iterdir()) == []

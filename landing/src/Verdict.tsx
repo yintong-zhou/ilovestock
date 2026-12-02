@@ -139,7 +139,7 @@ export default function Verdict() {
         >
           <div className="flex items-start justify-between gap-4 px-4 py-6 sm:px-6">
             <div>
-              <p className="text-sm text-soft">3Q+ score</p>
+              <p className="text-sm text-soft">iGrowth+ score</p>
               <p className="mt-1 font-heading text-4xl font-bold text-white">
                 {SCORECARD.reduce((total, [, points]) => total + points, 0)}
                 <span className="ml-1 text-base font-semibold text-soft">/100</span>

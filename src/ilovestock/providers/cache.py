@@ -3,6 +3,7 @@
 import dataclasses
 import json
 import os
+import uuid
 from datetime import date
 from pathlib import Path
 
@@ -23,9 +24,13 @@ def session_tag(now: pd.Timestamp) -> str:
 
 def _replace(path: Path, write) -> None:
     """Write next to the target, then swap: readers never see a half-written file."""
-    tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
-    write(tmp)
-    os.replace(tmp, path)
+    tmp = path.with_name(f"{path.name}.{uuid.uuid4().hex}.tmp")  # one per write, not per process
+    try:
+        write(tmp)
+        os.replace(tmp, path)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
 
 
 class CachedProvider:

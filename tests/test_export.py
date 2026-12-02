@@ -79,3 +79,22 @@ def test_write_reports_layout(tmp_path):
         "2026-10-20_1504/results.json",
         "2026-10-20_1504/report.md",
     ]
+
+
+def test_json_never_contains_proxy_credentials():
+    cfg = load(Path("does-not-exist.toml"), {"proxies": ["http://u:s3cret@h:8080"]})
+    text = export.to_json(RESULTS, cfg, NOW)
+    assert "s3cret" not in text and "proxies" not in json.loads(text)["config"]
+
+
+def test_same_minute_runs_never_overwrite(tmp_path):
+    first = export.write_reports(RESULTS, ["json"], tmp_path, CFG, NOW)
+    second = export.write_reports(RESULTS, ["json"], tmp_path, CFG, NOW)
+    assert first != second and all(p.exists() for p in first + second)
+
+
+def test_same_minute_plus_runs_never_overwrite(tmp_path):
+    run = PlusRun(NOW.date(), "1.0", "RISK_OFF", None, 0, 0, [], {}, [], [])
+    first = export.write_plus_reports(run, ["json"], tmp_path, NOW)
+    second = export.write_plus_reports(run, ["json"], tmp_path, NOW)
+    assert first != second and all(p.exists() for p in first + second)

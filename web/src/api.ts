@@ -1,4 +1,4 @@
-import type { AnalyzeOut, AppConfig, HistoryEdit, HistoryRow, LogOut, PinStatus, Profile, RunMethodOverrides, Running, ScreenOut, Strategies } from './types'
+import type { AnalyzeOut, AppConfig, ArchivedAnalysis, HistoryEdit, HistoryRow, LogOut, PinStatus, Profile, RunMethodOverrides, Running, ScreenOut, Strategies } from './types'
 
 export class ApiError extends Error {
   status: number
@@ -41,11 +41,12 @@ export const api = {
   getConfig: () => request<AppConfig>('GET', '/api/config'),
   putConfig: (cfg: AppConfig) => request<AppConfig>('PUT', '/api/config', cfg),
   strategies: () => request<Strategies>('GET', '/api/strategies'),
-  analyze: (tickers: string[], finviz_url: string | null, allow_missing: boolean, profile?: Profile, methods?: RunMethodOverrides) =>
-    request<AnalyzeOut>('POST', '/api/analyze', { tickers, finviz_url, allow_missing, profile, ...methods }),
-  screen: (max: number, include_large: boolean, profile?: Profile, methods?: RunMethodOverrides) =>
-    request<ScreenOut>('POST', '/api/screen', { max, include_large, profile, ...methods }),
+  analyze: (tickers: string[], finviz_url: string | null, allow_missing: boolean, profile?: Profile, methods?: RunMethodOverrides, run_id?: string) =>
+    request<AnalyzeOut>('POST', '/api/analyze', { tickers, finviz_url, allow_missing, profile, ...methods, run_id }),
+  screen: (max: number, include_large: boolean, profile?: Profile, methods?: RunMethodOverrides, run_id?: string) =>
+    request<ScreenOut>('POST', '/api/screen', { max, include_large, profile, ...methods, run_id }),
   history: () => request<HistoryRow[]>('GET', '/api/history'),
+  archivedAnalyses: () => request<ArchivedAnalysis[]>('GET', '/api/history/archived'),
   editHistory: (id: string, changes: HistoryEdit) => request<HistoryRow>('PATCH', `/api/history/${encodeURIComponent(id)}`, changes),
   deleteHistory: (id: string) => request<void>('DELETE', `/api/history/${encodeURIComponent(id)}`),
   deleteTickerHistory: (ticker: string) =>
@@ -53,7 +54,8 @@ export const api = {
   deleteHistoryMany: (ids: string[]) => request<void>('POST', '/api/history/delete', { ids }),
   historyPdf: (title: 'History' | 'Watchlist', ids: string[]) =>
     send('POST', '/api/history/pdf', { title, ids }).then((r) => r.blob()),
-  progress: () => request<Running>('GET', '/api/progress'),
+  progress: (runId?: string) => request<Running>('GET', runId ? `/api/progress?run_id=${encodeURIComponent(runId)}` : '/api/progress'),
+  stopRun: (id: string) => request<void>('POST', `/api/progress/${encodeURIComponent(id)}/stop`),
   log: () => request<LogOut>('GET', '/api/log'),
   logCsv: () => send('GET', '/api/log/csv').then((r) => r.blob()),
   watchlist: () => request<string[]>('GET', '/api/watchlist'),

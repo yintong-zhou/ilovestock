@@ -8,17 +8,20 @@ describe('Screener to Analysis navigation', () => {
     expect(parseHash(hash)).toMatchObject({ page: 'analysis', arg: 'BRK.B,AAPL', profile: 'improved' })
   })
 
-  it('carries the methods used for a Current 3Q screen', () => {
+  it('carries the methods used for an iGrowth Picking screen', () => {
     const methods = { entry_mode: 'pullback', growth_basis: 'yoy' } as const
     expect(parseHash(analysisHash(['BRK.B', 'AAPL'], 'current', methods))).toEqual({
       page: 'analysis', arg: 'BRK.B,AAPL', profile: 'current', methods,
     })
-    expect(parseHash(analysisHash(['AAPL'], 'baseline_course', methods)).methods).toBeUndefined()
+    expect(parseHash(analysisHash(['AAPL'], 'improved', methods)).methods).toBeUndefined()
     expect(parseHash('#analysis/AAPL/current/pullback/invalid').methods).toBeUndefined()
   })
 
   it('keeps existing links and ignores an unknown strategy segment', () => {
     expect(parseHash('#analysis/HZO%2CNIO').arg).toBe('HZO,NIO')
+    expect(parseHash('#analysis/HZO/baseline_course')).toMatchObject({
+      page: 'analysis', arg: 'HZO', profile: 'current', methods: { growth_basis: 'yoy' },
+    })
     expect(parseHash('#analysis/HZO/unknown').profile).toBeUndefined()
     expect(parseHash('#history/HZO').page).toBe('history')
   })

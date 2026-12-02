@@ -24,7 +24,7 @@
 
 ### Web app palette
 
-Use graphite surfaces for the workspace. Reserve the cyan tint for primary actions, links, keyboard focus, active navigation, and chart highlights. The brand navy works as a supporting color, including the base interval on the 3Q+ price chart.
+Use graphite surfaces for the workspace. Reserve the cyan tint for primary actions, links, keyboard focus, active navigation, and chart highlights. The brand navy works as a supporting color, including the base interval on the iGrowth+ price chart.
 
 | Role | Token | Hex |
 |---|---|---|
@@ -67,13 +67,13 @@ The app's navigation uses 18px line icons with a 1.5px stroke. Keep the icon and
 - Use a 4px grid for the app, with 8px between closely related elements and 16px or 24px of panel padding. Page gutters range from 16px to 48px.
 - Use a 4px radius for controls and a 6px radius for panels. Use thin borders to separate surfaces, table rows and sections.
 - The desktop sidebar is 240px wide. **Settings** sits just above **Lock** at the bottom. Below 768px, use the compact top bar with the two actions side by side and the page links on a scrollable second row.
-- Group **Strategy**, **Entry point**, and **Growth basis** in the run form for Current 3Q. Use the same select styling in Analysis and Screener.
+- Group **Strategy**, **Entry point**, and **Growth basis** in the run form for iGrowth Picking. Use the same select styling in Analysis and Screener.
 - In **Logs**, place search and filters above the table and pagination below it. On narrow screens the controls wrap and the table scrolls horizontally within its panel.
 
 ## Data visualization and motion
 
 - Use the dashboard's ranked bars to show the criteria that blocked a BUY. Keep a shared 0–100% scale across bars, show the ticker count per criterion, and use one highlight for the leading values. Pair recent tickers with their verdict and fundamental and technical criteria matrix.
-- In 3Q+ results, show daily closing prices in cyan, the pivot as a dashed amber line and the base period as a shaded interval. Include price ticks, dates and levels in the chart or its caption. The app uses [Bklit UI Sparkline geometry](web/src/charts/bklitSparkline.ts) for both charts.
+- In iGrowth+ results, show daily closing prices in cyan, the pivot as a dashed amber line and the base period as a shaded interval. Include price ticks, dates and levels in the chart or its caption. The app uses [Bklit UI Sparkline geometry](web/src/charts/bklitSparkline.ts) for both charts.
 - Use Motion for React for active navigation, progress updates and chart entrance. The default transition is 220ms with `cubic-bezier(0.16, 1, 0.3, 1)`. Let the final values display immediately when reduced motion is enabled.
 
 ## Logo — clear space

@@ -1,9 +1,11 @@
 import { type FormEvent, useCallback, useEffect, useState } from 'react'
 
+import AnalysisSummaryTable from '../AnalysisSummaryTable'
 import { api } from '../api'
 import { Button, CriteriaTable, Field, inputClass, Message, PageHeader, Panel, RuleGroup, StatusText, VerdictBadge, WatchButton } from '../components'
-import { download, fmt, groups, today, toHistory, when } from '../format'
-import type { CriterionResult, HistoryEdit, HistoryRow, Status, Verdict } from '../types'
+import { download, fmt, groups, latestByTicker, today, toHistory, when } from '../format'
+import { savedStrategyLabel } from '../strategy'
+import type { ArchivedAnalysis, CriterionResult, HistoryEdit, HistoryRow, Status, Verdict } from '../types'
 
 const VERDICTS: Verdict[] = ['BUY', 'BUY*', 'NO-BUY']
 const NUMBER_FIELDS = ['price', 'entry', 'stop', 'target'] as const
@@ -64,12 +66,12 @@ function TickerList({ rows, view, onView, onPdf, onDelete }: {
     // the ids on screen, not the tickers: an analysis saved meanwhile (e.g. from the CLI) stays
     const ids = rows.filter((r) => chosen.has(r.ticker)).map((r) => r.id)
     const what = chosen.size === 1 ? [...chosen][0] : `${chosen.size} tickers`
-    if (window.confirm(`Delete all ${ids.length} analyses of ${what}? This cannot be undone.`))
+    if (window.confirm(`Delete ${ids.length} iGrowth Picking analyses of ${what}? This cannot be undone.`))
       onDelete(ids).then(() => setSelected(new Set()), () => {})
   }
 
   return (
-    <Panel title="Analyzed tickers" aside={`${rows.length} analyses`}>
+    <Panel title="iGrowth Picking analyses" aside={`${rows.length} analyses`}>
       <div className="mb-4 flex flex-wrap items-center gap-4">
         <div role="group" aria-label="Show" className="flex flex-wrap rounded-sm border border-line">
           {FILTERS.map((f) => (
@@ -114,6 +116,7 @@ function TickerList({ rows, view, onView, onPdf, onDelete }: {
                       onChange={(e) => toggle(onPage, e.target.checked)} />
                   </th>
                   <th className="py-2 pr-4 font-normal">Ticker</th>
+                  <th scope="col" className="py-2 pr-4 font-normal">Strategy</th>
                   <th className="py-2 pr-4 font-normal">Last verdict</th>
                   <th className="py-2 pr-4 font-normal">Fundamental</th>
                   <th className="py-2 pr-4 font-normal">Technical</th>
@@ -133,6 +136,7 @@ function TickerList({ rows, view, onView, onPdf, onDelete }: {
                         {ticker}
                       </a>
                     </td>
+                    <td className="py-3 pr-4 font-semibold whitespace-nowrap">{savedStrategyLabel(last.profile)}</td>
                     <td className="py-3 pr-4"><VerdictBadge verdict={last.verdict} /></td>
                     <td className="py-3 pr-4"><RuleGroup title="Fundamental" items={fundamental} /></td>
                     <td className="py-3 pr-4"><RuleGroup title="Technical" items={technical} /></td>
@@ -263,6 +267,7 @@ function AnalysisCard({ row, onEdit, onDelete }: { row: HistoryRow; onEdit: (c: 
     <article className="rounded-md border border-line bg-panel p-6">
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
         <h3 className="font-semibold">{when(row.analyzed_at)}</h3>
+        <span className="text-sm font-semibold">{savedStrategyLabel(row.profile)}</span>
         <VerdictBadge verdict={row.verdict} />
         <span className="text-sm text-muted">Data as of {row.data_date ?? 'N/D'}</span>
         {row.edited_at && (
@@ -310,14 +315,21 @@ function AnalysisCard({ row, onEdit, onDelete }: { row: HistoryRow; onEdit: (c: 
 
 export default function History({ ticker, onApiError }: { ticker: string; onApiError: (e: unknown) => void }) {
   const [rows, setRows] = useState<HistoryRow[] | null>(null)
+  const [archived, setArchived] = useState<ArchivedAnalysis[]>([])
   const [error, setError] = useState('')
   const [view, setView] = useState<View>({ filter: 'All tickers', size: PAGE_SIZES[0], page: 0 })
 
   const load = useCallback(() => {
-    api.history().then(setRows, (e: Error) => {
-      setError(e.message)
-      onApiError(e)
-    })
+    Promise.all([api.history(), api.archivedAnalyses()]).then(
+      ([history, archive]) => {
+        setRows(history)
+        setArchived(archive)
+      },
+      (e: Error) => {
+        setError(e.message)
+        onApiError(e)
+      },
+    )
   }, [onApiError])
 
   useEffect(load, [load])
@@ -345,6 +357,7 @@ export default function History({ ticker, onApiError }: { ticker: string; onApiE
   }
 
   const list = rows && ticker ? [...(byTicker(rows).get(ticker) ?? [])].reverse() : []
+  const archivedRows = ticker ? archived.filter((row) => row.ticker === ticker) : latestByTicker(archived)
 
   return (
     <>
@@ -355,35 +368,36 @@ export default function History({ ticker, onApiError }: { ticker: string; onApiE
         </span>
       )}>
         {ticker
-          ? 'Every saved analysis of this ticker, newest first, with what changed between one and the next.'
-          : 'Every analysis is saved, from the web app and from the terminal. Pick a ticker to see how its verdict changed over time.'}
+          ? 'See which strategies analyzed this ticker and review the saved results.'
+          : 'Review saved analyses from the web app and terminal. Open a ticker to see its past results and strategies.'}
       </PageHeader>
       {error && <Message kind="error">{error}</Message>}
-      {rows === null ? null : !ticker ? (
-        rows.length ? (
-          <TickerList rows={rows} view={view} onView={setView} onPdf={pdf}
-            onDelete={(ids) => act(() => api.deleteHistoryMany(ids))} />
-        ) : (
-          <Panel>
-            <p className="text-muted">No analyses yet. Run one from <a href="#analysis" className="text-teal-tint hover:underline">Analysis</a> and it appears here.</p>
-          </Panel>
-        )
-      ) : list.length === 0 ? (
+      {rows === null && !error && <p role="status" className="text-muted">Loading saved analyses…</p>}
+      {rows && (ticker ? list.length === 0 : rows.length === 0) && archivedRows.length === 0 && (
         <Panel>
-          <p className="text-muted">No saved analyses for {ticker}.</p>
+          <p className="text-muted">
+            {ticker ? `No saved analyses for ${ticker}.` : (
+              <>No saved analyses. <a href="#analysis" className="text-teal-tint hover:underline">Analyze a ticker</a></>
+            )}
+          </p>
         </Panel>
-      ) : (
+      )}
+      {!ticker && rows && rows.length > 0 && (
+        <TickerList rows={rows} view={view} onView={setView} onPdf={pdf}
+          onDelete={(ids) => act(() => api.deleteHistoryMany(ids))} />
+      )}
+      {list.length > 0 && (
         <>
           <div className="mb-4 flex justify-end">
             <Button variant="quiet" className="hover:border-fail hover:text-fail"
               onClick={() => {
-                if (window.confirm(`Delete all ${list.length} analyses of ${ticker}? This cannot be undone.`))
+                if (window.confirm(`Delete ${list.length} iGrowth Picking analyses of ${ticker}? This cannot be undone.`))
                   act(() => api.deleteTickerHistory(ticker)).catch(() => {})
               }}>
-              Delete history
+              Delete iGrowth Picking history
             </Button>
           </div>
-          <div className="flex flex-col">
+          <div className="mb-6 flex flex-col">
             {list.map((row, i) => (
               <div key={row.id}>
                 <AnalysisCard row={row}
@@ -397,6 +411,11 @@ export default function History({ ticker, onApiError }: { ticker: string; onApiE
             ))}
           </div>
         </>
+      )}
+      {archivedRows.length > 0 && (
+        <Panel title={ticker ? 'Archived analyses' : 'Latest archived analysis per ticker'}>
+          <AnalysisSummaryTable rows={archivedRows} showTicker={!ticker} />
+        </Panel>
       )}
     </>
   )

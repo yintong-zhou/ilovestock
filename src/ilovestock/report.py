@@ -28,7 +28,7 @@ def _fmt(v: float | None) -> str:
 def print_plus(run: PlusRun, console: Console, *, detail: bool = False, scan: bool = False) -> None:
     breadth = f"{run.breadth:.1%}" if run.breadth is not None else "N/D"
     console.print(
-        f"3Q+ · {run.as_of} · {run.regime} · breadth {breadth} · "
+        f"iGrowth+ · {run.as_of} · {run.regime} · breadth {breadth} · "
         f"{run.liquid_count}/{run.universe_size} liquid · weights {run.weights_version}"
     )
     if run.coverage_errors:

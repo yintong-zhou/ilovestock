@@ -7,6 +7,7 @@ import pandas as pd
 import yfinance as yf
 
 from ilovestock.models import Fundamentals
+from ilovestock.providers import proxies
 from ilovestock.providers.base import HISTORY_PERIOD, DataError
 
 COLUMNS = ["Open", "High", "Low", "Close", "Volume", "Dividends"]
@@ -60,7 +61,9 @@ def drop_partial_bar(
 class YahooProvider:
     def history(self, ticker: str, period: str = HISTORY_PERIOD) -> pd.DataFrame:
         t = yf.Ticker(ticker)
-        df = t.history(period=period, auto_adjust=True)
+        df = proxies.call_yahoo(
+            lambda: t.history(period=period, auto_adjust=True), pd.DataFrame(), ticker=ticker
+        )
         if df.empty:
             raise DataError(f"{ticker}: no prices from Yahoo")
         # thresholds and the S&P 500 benchmark are in USD: other currencies would mix units
@@ -77,11 +80,12 @@ class YahooProvider:
 
     def fundamentals(self, ticker: str) -> Fundamentals:
         t = yf.Ticker(ticker)
-        stmt = t.quarterly_income_stmt
-        info = t.info or {}
+        stmt = proxies.call_yahoo(lambda: t.quarterly_income_stmt, pd.DataFrame(), ticker=ticker)
+        info = proxies.call_yahoo(lambda: t.info, {}, ticker=ticker) or {}
         roe = _num(info.get("returnOnEquity"))
         inst = _num(info.get("heldPercentInstitutions"))
-        dates = (t.calendar or {}).get("Earnings Date") or []
+        calendar = proxies.call_yahoo(lambda: t.calendar, {}, ticker=ticker)
+        dates = (calendar or {}).get("Earnings Date") or []
         # past or stale dates are handled by the earnings rule (-> N/D)
         dates = sorted(d for d in dates if isinstance(d, date))
         return Fundamentals(

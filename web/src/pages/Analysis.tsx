@@ -20,7 +20,8 @@ import { fmt, rowClick } from '../format'
 import { PlusResults } from '../PlusResults'
 import { entryModeLabels, growthBasisLabels, profileLabels } from '../strategy'
 import { MethodSelects, StrategySelect } from '../StrategySelect'
-import type { AnalyzeOut, Profile, RunMethodOverrides, RunMethods, Strategies, TickerAnalysis } from '../types'
+import type { AnalyzeOut, Profile, RunMethodOverrides, Strategies, TickerAnalysis } from '../types'
+import type { Run } from '../useRun'
 
 function fundamentalRules(r: TickerAnalysis) {
   return [...r.fundamental, ...(r.earnings ? [r.earnings] : [])]
@@ -71,16 +72,14 @@ export default function Analysis({
   initialProfile,
   initialMethods,
   strategies,
-  run,
-  onRun,
+  job,
   onApiError,
 }: {
   initialTickers: string // '#analysis/ABCD,EFGH' from the Screener: filled in, not run
   initialProfile?: Profile
-  initialMethods?: RunMethods
+  initialMethods?: RunMethodOverrides
   strategies: Strategies | null
-  run: AnalyzeOut | null
-  onRun: (run: AnalyzeOut) => void
+  job: Run<AnalyzeOut>
   onApiError: (e: unknown) => void
 }) {
   const [tickers, setTickers] = useState(initialTickers.split(',').join(' '))
@@ -88,34 +87,24 @@ export default function Analysis({
   const [allowMissing, setAllowMissing] = useState(false)
   const [selected, setSelected] = useState<Profile | undefined>(initialProfile)
   const [methodOverrides, setMethodOverrides] = useState<RunMethodOverrides>(initialMethods ?? {})
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState('')
   const [open, setOpen] = useState<string | null>(null)
+  const { result: run, error, id, stopped, stopping, start, stop } = job
+  const busy = id !== null
   const profile = selected ?? strategies?.default_profile ?? 'current'
   const methods = { ...strategies?.default_methods, ...methodOverrides }
   const defaultReady = selected !== undefined || strategies !== null
 
-  async function submit(e: FormEvent) {
+  function submit(e: FormEvent) {
     e.preventDefault()
-    setError('')
-    setBusy(true)
-    try {
-      const list = tickers.split(/[\s,;]+/).filter(Boolean)
-      onRun(await api.analyze(
-        list, finvizUrl.trim() || null, profile === 'current' && allowMissing, profile,
-        profile === 'current' ? methods : undefined,
-      ))
-      setOpen(null)
-    } catch (err) {
-      setError((err as Error).message)
-      onApiError(err)
-    } finally {
-      setBusy(false)
-    }
+    const list = tickers.split(/[\s,;]+/).filter(Boolean)
+    setOpen(null)
+    void start((runId) => api.analyze(
+      list, finvizUrl.trim() || null, profile === 'current' && allowMissing, profile,
+      profile === 'current' ? methods : undefined, runId,
+    ))
   }
 
-  const entryLabel = run?.profile === 'baseline_course' ? 'Ref. entry' : 'Entry'
-  const cols = ['Ticker', 'Verdict', 'Rules', entryLabel, 'Stop', 'Target', 'Shares']
+  const cols = ['Ticker', 'Verdict', 'Rules', 'Entry', 'Stop', 'Target', 'Shares']
   return (
     <>
       <PageHeader title="Analysis" aside={run && (
@@ -157,7 +146,8 @@ export default function Analysis({
             {busy ? 'Analyzing…' : 'Analyze'}
           </Button>
         </form>
-        <JobProgress job="analyze" busy={busy} />
+        <JobProgress key={id} job="analyze" runId={id} stopping={stopping} onStop={stop} />
+        {stopped && <Message kind="info">Analysis stopped.</Message>}
         {error && <Message kind="error">{error}</Message>}
       </Panel>
 

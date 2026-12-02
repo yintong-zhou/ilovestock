@@ -41,7 +41,8 @@ def to_json(results: list[TickerAnalysis], cfg: Config, now: datetime) -> str:
         "generated_at": now.isoformat(timespec="seconds"),
         "data_date": data_date(results),
         "sources": SOURCES,
-        "config": dataclasses.asdict(cfg),
+        # proxies are left out: their URLs may hold credentials and reports get shared
+        "config": {k: v for k, v in dataclasses.asdict(cfg).items() if k != "proxies"},
         "results": [dataclasses.asdict(r) for r in results],
     }
     return json.dumps(doc, indent=2, default=str, ensure_ascii=False)
@@ -140,6 +141,19 @@ def to_markdown(results: list[TickerAnalysis], cfg: Config, now: datetime) -> st
     return "\n".join(out)
 
 
+def _new_dir(out_dir: Path, name: str) -> Path:
+    """A folder no earlier run used: two runs in the same minute get name, name_2, ..."""
+    out_dir.mkdir(parents=True, exist_ok=True)
+    for n in range(1, 1000):
+        run_dir = out_dir / (name if n == 1 else f"{name}_{n}")
+        try:
+            run_dir.mkdir()
+            return run_dir
+        except FileExistsError:
+            continue
+    raise FileExistsError(f"{out_dir / name}: too many runs in the same minute")
+
+
 def write_reports(
     results: list[TickerAnalysis],
     formats: list[str],
@@ -151,8 +165,7 @@ def write_reports(
 ) -> list[Path]:
     """Write the selected formats and return their paths."""
     suffix = "" if profile == "current" else f"-{profile}"
-    run_dir = out_dir / f"{now:%Y-%m-%d_%H%M}{suffix}"
-    run_dir.mkdir(parents=True, exist_ok=True)
+    run_dir = _new_dir(out_dir, f"{now:%Y-%m-%d_%H%M}{suffix}")
     render = {
         "md": lambda: to_markdown(results, cfg, now),
         "csv": lambda: to_csv(results, now),
@@ -175,8 +188,7 @@ def write_reports(
 def write_plus_reports(
     run: PlusRun, formats: list[str], out_dir: Path, now: datetime
 ) -> list[Path]:
-    run_dir = out_dir / f"{now:%Y-%m-%d_%H%M}-improved"
-    run_dir.mkdir(parents=True, exist_ok=True)
+    run_dir = _new_dir(out_dir, f"{now:%Y-%m-%d_%H%M}-improved")
     headers = (
         "Ticker",
         "Tier",
@@ -213,7 +225,7 @@ def write_plus_reports(
         )
     notes = [
         NOTICE,
-        f"3Q+ ({run.weights_version}), session {run.as_of}, regime {run.regime}",
+        f"iGrowth+ ({run.weights_version}), session {run.as_of}, regime {run.regime}",
         "Sources: Yahoo Finance, Finviz, SEC EDGAR",
     ]
     for fmt in formats:

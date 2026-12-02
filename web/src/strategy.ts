@@ -1,10 +1,13 @@
 import type { Page } from './Sidebar'
-import type { Profile, RunMethods } from './types'
+import type { Profile, RunMethodOverrides, RunMethods } from './types'
 
 export const profileLabels: Record<Profile, string> = {
-  current: 'Current 3Q',
-  baseline_course: '3Q Course (YoY)',
-  improved: '3Q+',
+  current: 'iGrowth Picking',
+  improved: 'iGrowth+',
+}
+
+export function savedStrategyLabel(profile: Profile | 'baseline_course'): string {
+  return profile === 'baseline_course' ? '3Q Course (legacy)' : profileLabels[profile]
 }
 
 export const entryModeLabels: Record<RunMethods['entry_mode'], string> = {
@@ -31,12 +34,17 @@ export function parseHash(hash: string) {
   } catch {
     // A malformed argument should leave the page usable.
   }
-  const selected = page === 'analysis' && Object.hasOwn(profileLabels, profile)
-    ? profile as Profile
-    : undefined
-  const methods = selected === 'current' && Object.hasOwn(entryModeLabels, entry) && Object.hasOwn(growthBasisLabels, growth)
-    ? { entry_mode: entry as RunMethods['entry_mode'], growth_basis: growth as RunMethods['growth_basis'] }
-    : undefined
+  let selected: Profile | undefined
+  let methods: RunMethodOverrides | undefined
+  if (page === 'analysis' && profile === 'baseline_course') {
+    selected = 'current'
+    methods = { growth_basis: 'yoy' }
+  } else if (page === 'analysis' && Object.hasOwn(profileLabels, profile)) {
+    selected = profile as Profile
+    if (selected === 'current' && Object.hasOwn(entryModeLabels, entry) && Object.hasOwn(growthBasisLabels, growth)) {
+      methods = { entry_mode: entry as RunMethods['entry_mode'], growth_basis: growth as RunMethods['growth_basis'] }
+    }
+  }
   return { page, arg, profile: selected, methods }
 }
 

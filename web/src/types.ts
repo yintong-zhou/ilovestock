@@ -2,7 +2,7 @@
 
 export type Status = 'PASS' | 'FAIL' | 'N/D'
 export type Verdict = 'BUY' | 'BUY*' | 'NO-BUY'
-export type Profile = 'current' | 'baseline_course' | 'improved'
+export type Profile = 'current' | 'improved'
 
 export interface RunMethods {
   entry_mode: 'breakout' | 'pullback' | 'restart'
@@ -218,6 +218,7 @@ export interface HistoryRow {
   analyzed_at: string
   data_date: string | null
   ticker: string
+  profile: 'current'
   verdict: Verdict
   price: number | null
   entry: number | null
@@ -228,6 +229,11 @@ export interface HistoryRow {
   criteria: CriterionResult[]
   note: string
   edited_at: string | null
+}
+
+export interface ArchivedAnalysis extends Pick<HistoryRow, 'id' | 'ticker' | 'analyzed_at'> {
+  profile: 'improved' | 'baseline_course'
+  outcome: string
 }
 
 export type HistoryEdit = Partial<Pick<HistoryRow, 'verdict' | 'price' | 'entry' | 'stop' | 'target' | 'shares' | 'note'>>
@@ -253,4 +259,5 @@ export interface AppConfig extends RunMethods {
   large_max: number
   max_candidates: number
   max_candidates_large: number
+  proxies: string[]
 }

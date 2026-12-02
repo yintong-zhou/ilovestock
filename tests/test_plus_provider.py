@@ -149,7 +149,7 @@ def test_snapshot_is_date_bounded_and_only_uses_known_ownership_and_estimates(
 
     monkeypatch.setattr("ilovestock.providers.plus.yf.Ticker", lambda _: Ticker())
     monkeypatch.setattr(
-        "finviz.get_stock",
+        "ilovestock.providers.finviz.get_stock",
         lambda _: {
             "Ticker": "TEST",
             "Insider Own": "6.5%",
@@ -285,3 +285,92 @@ def test_arbitrary_historical_cutoff_does_not_fetch_live_quotes(
     source = PlusSources("iLoveStock dev@example.com", tmp_path)
     actual = source.snapshot("TEST", dated_quotes.now.date(), cutoff=at_ny("2026-06-12 16:00"))
     assert actual.observed_at is None
+
+
+@pytest.fixture
+def one_proxy():
+    from ilovestock.providers import proxies
+
+    proxies.configure(["http://p1:1"])
+    yield {"http": "http://p1:1", "https": "http://p1:1"}
+    proxies.configure([])
+
+
+def test_history_fails_over_on_dead_proxy(tmp_path, monkeypatch, one_proxy):
+    import yfinance as yf
+    from curl_cffi.requests import exceptions as curl_errors
+
+    from ilovestock.providers.plus import PlusSources
+
+    now = pd.Timestamp("2026-06-09 18:00:00", tz="America/New_York")
+    monkeypatch.setattr("ilovestock.providers.plus._now", lambda: now)
+    seen = []
+
+    class Ticker:
+        history_metadata = {"currency": "USD"}
+
+        def history(self, **_):
+            seen.append(yf.config.network.proxy)
+            if len(seen) == 1:
+                raise curl_errors.ConnectionError("proxy refused")
+            return pd.DataFrame(
+                {"Open": [98], "High": [103], "Low": [96], "Close": [100], "Volume": [200]},
+                index=pd.date_range("2026-06-08", periods=1, tz="America/New_York"),
+            )
+
+    monkeypatch.setattr("ilovestock.providers.plus.yf.Ticker", lambda _: Ticker())
+    daily = PlusSources("iLoveStock dev@example.com", tmp_path).history("TEST")
+    assert daily["Close"].tolist() == [100]
+    assert seen == [one_proxy, {}]
+
+
+def test_observe_reads_go_through_the_proxy(tmp_path, monkeypatch, one_proxy):
+    import yfinance as yf
+
+    from ilovestock.providers.plus import PlusSources
+
+    now = pd.Timestamp("2026-06-09 15:00:00", tz="America/New_York")
+    monkeypatch.setattr("ilovestock.providers.plus._now", lambda: now)
+    seen = []
+
+    class Ticker:
+        @property
+        def info(self):
+            seen.append(yf.config.network.proxy)
+            return {"quoteType": "ETF", "exchange": "PCX"}  # not an equity: no further reads
+
+    monkeypatch.setattr("ilovestock.providers.plus.yf.Ticker", lambda _: Ticker())
+    PlusSources("iLoveStock dev@example.com", tmp_path).snapshot("TEST", date(2026, 6, 9))
+    assert seen == [one_proxy]
+
+
+def test_observe_finviz_http_error_is_logged_not_hidden(tmp_path, monkeypatch, caplog):
+    import requests
+
+    from ilovestock.providers.plus import PlusSources
+
+    now = pd.Timestamp("2026-06-09 15:00:00", tz="America/New_York")
+    monkeypatch.setattr("ilovestock.providers.plus._now", lambda: now)
+
+    class Ticker:
+        info = {"quoteType": "EQUITY", "exchange": "NMS", "industry": "Software"}
+        calendar = {}
+
+        def get_earnings_estimate(self):
+            return pd.DataFrame()
+
+        def get_earnings_dates(self, limit):
+            return pd.DataFrame()
+
+        def get_earnings_history(self):
+            return pd.DataFrame()
+
+    def finviz_404(ticker):
+        response = requests.Response()
+        response.status_code = 404
+        raise requests.HTTPError("404 Client Error", response=response)
+
+    monkeypatch.setattr("ilovestock.providers.plus.yf.Ticker", lambda _: Ticker())
+    monkeypatch.setattr("ilovestock.providers.finviz.get_stock", finviz_404)
+    PlusSources("iLoveStock dev@example.com", tmp_path).snapshot("TEST", date(2026, 6, 9))
+    assert "iGrowth+ Finviz ownership unavailable" in caplog.text

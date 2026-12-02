@@ -1,12 +1,14 @@
 """Config: built-in defaults < TOML file < CLI options."""
 
 import dataclasses
+import json
 import math
 import os
 import threading
 import tomllib
 from dataclasses import dataclass
 from pathlib import Path
+from urllib.parse import urlsplit
 
 CONFIG_PATH = Path.home() / ".config" / "ilovestock" / "config.toml"
 MAX_RISK_PCT = 2.0  # method: above 2% per trade destroys the account
@@ -45,6 +47,10 @@ large_max = 200000
 [screener]               # Finviz candidates checked one by one, a few seconds each; 1 to 500
 max_candidates = 100
 max_candidates_large = 200  # with large and giant caps (--include-large)
+
+[network]                # Finviz and Yahoo use these in order; SEC EDGAR always direct
+# If every proxy fails, the request goes direct: Finviz/Yahoo then see your IP.
+proxies = []             # e.g. ["http://user:pass@host:8080"]
 """
 DEFAULTS: dict[str, dict] = tomllib.loads(TEMPLATE)
 
@@ -72,9 +78,29 @@ class Config:
     large_max: float
     max_candidates: int
     max_candidates_large: int
+    proxies: tuple[str, ...] = ()
 
     def __post_init__(self):
+        if not isinstance(self.proxies, list | tuple) or not all(
+            isinstance(p, str) for p in self.proxies
+        ):
+            raise ConfigError("proxies must be a list of URLs")
+        proxies = tuple(p.strip() for p in self.proxies if p.strip())
+        for i, p in enumerate(proxies, 1):
+            try:
+                url = urlsplit(p)
+                ok = url.scheme in ("http", "https") and bool(url.hostname)
+                url.port  # noqa: B018 - raises on a bad port
+            except ValueError:
+                ok = False
+            if not ok:  # the entry may hold a password: name it by position only
+                raise ConfigError(
+                    f"proxies entry {i}: must be an http:// or https:// URL with a host"
+                )
+        object.__setattr__(self, "proxies", proxies)
         for f in dataclasses.fields(self):
+            if f.name == "proxies":
+                continue
             v = getattr(self, f.name)
             if f.type is str:
                 ok = isinstance(v, str)
@@ -151,6 +177,15 @@ def dump(cfg: Config) -> str:
     lines = []
     for section, keys in DEFAULTS.items():
         lines.append(f"[{section}]")
-        lines += [f"{k} = {flat[k]!r}".replace("'", '"') for k in keys]
+        lines += [f"{k} = {_toml(flat[k])}" for k in keys]
         lines.append("")
     return "\n".join(lines)
+
+
+def _toml(value) -> str:
+    """A JSON string is a valid TOML basic string: quotes and backslashes stay escaped."""
+    if isinstance(value, str):
+        return json.dumps(value)
+    if isinstance(value, list | tuple):
+        return "[" + ", ".join(_toml(v) for v in value) + "]"
+    return repr(value)

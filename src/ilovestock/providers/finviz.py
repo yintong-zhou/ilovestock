@@ -9,14 +9,15 @@ import dataclasses
 import logging
 import math
 import re
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from datetime import date, datetime
 
 import finviz
+import lxml.html
 import pandas as pd
-import requests
 
 from ilovestock.models import Fundamentals
+from ilovestock.providers import proxies
 from ilovestock.providers.base import HISTORY_PERIOD, MarketDataProvider
 
 WARNING = (
@@ -27,6 +28,8 @@ UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"
 PAGE_SIZE = 20
 OVERLAP = 5  # rows read twice per page: a stock rising up to 5 places between requests is seen
 SUFFIX = {"K": 1e3, "M": 1e6, "B": 1e9, "T": 1e12}
+QUOTE_URL = "https://finviz.com/quote.ashx"
+SCREENER_MARK = "<title>Stock Screener"  # on every screener page, with or without matches
 
 # Keys and formats verified on real get_stock() responses (tests/fixtures/*_finviz.json).
 # Finviz "Q/Q" growth fields are YoY (same quarter last year), per Finviz help.
@@ -135,13 +138,11 @@ class FinvizProvider:
         }
         today = self.today
         try:
-            fv = parse_snapshot(finviz.get_stock(ticker), today)
+            fv = parse_snapshot(get_stock(ticker), today)
         except Exception as e:  # scraping: any site change surfaces here
             fv = {}
             notes.append(f"Finviz error: {e}")
             logger.warning("Finviz quote page failed", exc_info=True, extra={"ticker": ticker})
-        finally:  # the lib caches pages forever: drop it so the next call refetches
-            finviz.main_func.STOCK_PAGE.pop(ticker, None)
         found = {k: v for k, v in fv.items() if v is not None}
         sources.update(dict.fromkeys(found, "Finviz"))
         note = "; ".join(notes)
@@ -171,6 +172,41 @@ def first_row_number(html: str) -> int | None:
     return int(m.group(1)) if m else None
 
 
+def _quote_page(response) -> lxml.html.HtmlElement:
+    page = lxml.html.fromstring(response.text)
+    if not page.xpath('//td[contains(@class, "snapshot-td2")]'):  # what parse_snapshot reads
+        raise proxies.ProxyProblem("not a Finviz quote page (blocked or changed)")
+    return page
+
+
+def get_stock(ticker: str) -> dict:
+    """The lib's get_stock() on a page we fetch: through the proxies, TLS verified, with a timeout.
+
+    The lib's own fetch uses verify=False and no timeout, and takes no proxy.
+    """
+    page = proxies.fetch(
+        QUOTE_URL, _quote_page, ticker=ticker, params={"t": ticker}, headers={"User-Agent": UA}
+    )
+    finviz.main_func.STOCK_PAGE[ticker] = page
+    try:
+        return finviz.get_stock(ticker)
+    finally:  # the lib caches pages forever: drop it so the next call refetches
+        finviz.main_func.STOCK_PAGE.pop(ticker, None)
+
+
+def _screener_text(response) -> str:
+    if SCREENER_MARK not in response.text:  # a block page, not "no stock matches"
+        raise proxies.ProxyProblem("not a Finviz screener page")
+    return response.text
+
+
+def _screener_page(url: str, row: int) -> str:
+    try:
+        return proxies.fetch(url, _screener_text, params={"r": row}, headers={"User-Agent": UA})
+    except proxies.ProxyProblem as e:  # direct got it too: callers handle FinvizError
+        raise FinvizError(f"{e} (blocked or changed)") from e
+
+
 def screener_rows(url: str) -> Iterator[tuple[str, float | None]]:
     """Rows of one of our screener URLs, sorted by market cap descending, each ticker once.
 
@@ -180,15 +216,14 @@ def screener_rows(url: str) -> Iterator[tuple[str, float | None]]:
     seen: set[str] = set()
     row, total = 1, 1
     while row <= total:
-        resp = requests.get(url, params={"r": row}, headers={"User-Agent": UA}, timeout=30)
-        resp.raise_for_status()
-        rows = parse_screener_rows(resp.text)
-        tickers, total = parse_screener_page(resp.text)
+        html = _screener_page(url, row)
+        rows = parse_screener_rows(html)
+        tickers, total = parse_screener_page(html)
         if not rows:  # page 1 with no match, or any page we cannot read: never a silent end
             raise FinvizError("no rows: no stock matches the filters, or the Finviz page changed")
         if len(rows) != len(tickers):  # a row the parser missed would be silently dropped
             raise FinvizError("screener page changed: rows not recognized")
-        if (first := first_row_number(resp.text)) != row:  # the overlap needs r as asked
+        if (first := first_row_number(html)) != row:  # the overlap needs r as asked
             raise FinvizError(f"screener page changed: page starts at row {first}, not {row}")
         caps = [c for _, c in rows if c is not None]
         if caps != sorted(caps, reverse=True):  # stopping at the first nano needs this order
@@ -200,7 +235,9 @@ def screener_rows(url: str) -> Iterator[tuple[str, float | None]]:
         row += PAGE_SIZE - OVERLAP
 
 
-def screener_tickers(url: str, max_results: int | None = None) -> list[str]:
+def screener_tickers(
+    url: str, max_results: int | None = None, *, before_page: Callable[[], None] | None = None
+) -> list[str]:
     """All tickers from a Finviz screener URL copied from the site.
 
     The `finviz` lib 2.0.0 Screener no longer parses the current site (row count markup
@@ -212,9 +249,9 @@ def screener_tickers(url: str, max_results: int | None = None) -> list[str]:
     tickers: list[str] = []
     total, row = None, 1
     while total is None or row <= total:
-        resp = requests.get(url, params={"r": row}, headers={"User-Agent": UA}, timeout=30)
-        resp.raise_for_status()
-        page, total = parse_screener_page(resp.text)
+        if before_page:
+            before_page()
+        page, total = parse_screener_page(_screener_page(url, row))
         if max_results is not None and total > max_results:
             raise TooManyResults(
                 f"screener has {total} results: max {max_results}, narrow the filters", total

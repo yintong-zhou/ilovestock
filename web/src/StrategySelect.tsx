@@ -17,7 +17,7 @@ export function StrategySelect({
 }) {
   const labels = settings?.profiles ?? profileLabels
   const hint = profile === 'improved' && settings?.edgar_configured === false
-    ? 'Set sec_user_agent in strategies.toml to enable EDGAR filings.'
+    ? 'Add your SEC EDGAR contact email to strategies.toml to use iGrowth+.'
     : undefined
   return (
     <Field label="Strategy" hint={hint}>

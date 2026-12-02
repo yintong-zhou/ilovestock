@@ -314,7 +314,7 @@ export function PlusResults({
   const results = screening ? shortlist : run.results
   const other = screening ? run.results.filter(({ ticker }) => !selected.has(ticker)) : []
   return (
-    <Panel title={screening ? '3Q+ shortlist' : '3Q+ analysis'} aside={`Weights ${run.weights_version} · ${run.as_of}`}>
+    <Panel title={screening ? 'iGrowth+ shortlist' : 'iGrowth+ analysis'} aside={`Weights ${run.weights_version} · ${run.as_of}`}>
       <dl className="mb-4 flex flex-wrap gap-x-8 gap-y-2">
         <div>
           <dt className="text-sm text-muted">Market regime</dt>

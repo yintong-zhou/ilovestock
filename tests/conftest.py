@@ -82,4 +82,4 @@ def fake_get_stock(ticker: str) -> dict:
 
 @pytest.fixture
 def fake_finviz(monkeypatch):
-    monkeypatch.setattr("ilovestock.providers.finviz.finviz.get_stock", fake_get_stock)
+    monkeypatch.setattr("ilovestock.providers.finviz.get_stock", fake_get_stock)

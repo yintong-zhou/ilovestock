@@ -13,7 +13,7 @@ from ilovestock.strategy_config import load_strategies
 class FixtureSources:
     as_of = date(2026, 6, 12)
 
-    def sample(self, per_band, allow_micro, as_of):
+    def sample(self, per_band, allow_micro, as_of, *, check_progress=None):
         return {"AAA": "small", "BBB": "mid"}
 
     def history(self, ticker):
@@ -149,6 +149,12 @@ def test_api_serves_and_archives_the_same_strategy_in_both_flows(tmp_path, monke
     assert row["scorecard"] == screen["improved"]["results"][0]["scorecard"]
     assert row["sizing"]["shares"] > 0
     assert len(list((tmp_path / "strategy-runs").glob("*improved*.json"))) == 2
+    (saved,) = client.get("/api/history/archived").json()
+    assert (saved["ticker"], saved["profile"], saved["outcome"]) == (
+        "AAA",
+        "improved",
+        "Entry candidate",
+    )
     assert not (tmp_path / "history.csv").exists()
 
 

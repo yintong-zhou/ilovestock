@@ -1,4 +1,4 @@
-"""Pure end-of-session calculations for 3Q+ prices, signals and indicative size."""
+"""Pure end-of-session calculations for iGrowth+ prices, signals and indicative size."""
 
 import math
 from dataclasses import dataclass, replace

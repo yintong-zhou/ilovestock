@@ -1,4 +1,4 @@
-"""3Q+ fundamental metrics, elimination rules and weighted scorecard."""
+"""iGrowth+ fundamental metrics, elimination rules and weighted scorecard."""
 
 import math
 from dataclasses import dataclass
