@@ -142,6 +142,41 @@ def test_strategy_profile_is_validated_and_baseline_uses_yoy(client):
 
 
 @pytest.mark.parametrize(("route", "body"), [("analyze", {"tickers": ["HZO"]}), ("screen", {})])
+def test_current_method_choices_apply_to_one_run(client, tmp_path, monkeypatch, route, body):
+    unlocked(client)
+    config_path = tmp_path / "config.toml"
+    saved = {"entry_mode": "restart", "growth_basis": "qoq"}
+    client.put("/api/config", json=saved).raise_for_status()
+    before = config_path.read_bytes()
+    assert client.get("/api/strategies").json()["default_methods"] == saved
+    observed = []
+
+    def analyze(tickers, provider, cfg, *args):
+        observed.append((cfg.entry_mode, cfg.growth_basis))
+        return []
+
+    def screen(provider, cfg, *args, **kwargs):
+        observed.append((cfg.entry_mode, cfg.growth_basis))
+        return screener.ScreenResult(0, 0, [], [])
+
+    monkeypatch.setattr("ilovestock.api.app.analyze_many", analyze)
+    monkeypatch.setattr(screener, "screen", screen)
+    url = f"/api/{route}"
+    selected = {"entry_mode": "pullback", "growth_basis": "yoy"}
+    assert client.post(url, json={**body, **selected}).json()["methods"] == selected
+    assert client.post(url, json={**body, "growth_basis": "yoy"}).json()["methods"] == {
+        **saved,
+        "growth_basis": "yoy",
+    }
+    assert client.post(url, json=body).json()["methods"] == saved
+    assert observed == [("pullback", "yoy"), ("restart", "yoy"), ("restart", "qoq")]
+    assert config_path.read_bytes() == before
+    assert client.post(url, json={**body, "entry_mode": "invalid"}).status_code == 422
+    for profile in ("baseline_course", "improved"):
+        assert client.post(url, json={**body, **selected, "profile": profile}).status_code == 422
+
+
+@pytest.mark.parametrize(("route", "body"), [("analyze", {"tickers": ["HZO"]}), ("screen", {})])
 @pytest.mark.parametrize("default_profile", ["current", "improved"])
 def test_invalid_improved_settings_only_block_improved_runs(
     client,

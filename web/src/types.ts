@@ -4,10 +4,18 @@ export type Status = 'PASS' | 'FAIL' | 'N/D'
 export type Verdict = 'BUY' | 'BUY*' | 'NO-BUY'
 export type Profile = 'current' | 'baseline_course' | 'improved'
 
+export interface RunMethods {
+  entry_mode: 'breakout' | 'pullback' | 'restart'
+  growth_basis: 'yoy' | 'qoq'
+}
+
+export type RunMethodOverrides = Partial<RunMethods>
+
 export interface Strategies {
   default_profile: Profile
   profiles: Record<Profile, string>
   edgar_configured: boolean
+  default_methods?: RunMethods | null
 }
 
 type MetricValue = number | string | boolean | null
@@ -147,6 +155,7 @@ export interface AnalyzeOut {
   results: TickerAnalysis[]
   profile: Profile
   improved: PlusRun | null
+  methods?: RunMethods | null
 }
 
 /** One stock from the screener (src/ilovestock/screener.py). */
@@ -170,6 +179,7 @@ export interface ScreenOut {
   hits: ScreenHit[]
   profile: Profile
   improved: PlusRun | null
+  methods?: RunMethods | null
 }
 
 /** Latest step of a long run. total 0: unknown; started_at: epoch seconds;
@@ -227,13 +237,11 @@ export interface PinStatus {
   unlocked: boolean
 }
 
-export interface AppConfig {
+export interface AppConfig extends RunMethods {
   capital: number
   risk_pct: number
   max_position_pct: number
   r_multiple: number
-  entry_mode: 'breakout' | 'pullback' | 'restart'
-  growth_basis: 'yoy' | 'qoq'
   sales_growth_min: number
   eps_growth_min: number
   roe_min: number

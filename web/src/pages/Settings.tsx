@@ -121,25 +121,6 @@ export default function Settings({ onApiError }: { onApiError: (e: unknown) => v
       <PinForm onApiError={onApiError} />
       {cfg && (
         <form onSubmit={save}>
-          <Panel title="Method">
-            <div className={GRID}>
-              <Field label="Entry point">
-                <select className={inputClass} value={cfg.entry_mode}
-                  onChange={(e) => setCfg({ ...cfg, entry_mode: e.target.value as AppConfig['entry_mode'] })}>
-                  <option value="breakout">Breakout (last close)</option>
-                  <option value="pullback">Pullback (upper Donchian band)</option>
-                  <option value="restart">Restart (previous week high)</option>
-                </select>
-              </Field>
-              <Field label="Growth basis">
-                <select className={inputClass} value={cfg.growth_basis}
-                  onChange={(e) => setCfg({ ...cfg, growth_basis: e.target.value as AppConfig['growth_basis'] })}>
-                  <option value="qoq">Quarter over quarter (Yahoo)</option>
-                  <option value="yoy">Year over year (Finviz)</option>
-                </select>
-              </Field>
-            </div>
-          </Panel>
           {GROUPS.map((g) => (
             <Panel key={g.title} title={g.title}>
               <div className={GRID}>

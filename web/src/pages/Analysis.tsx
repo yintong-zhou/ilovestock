@@ -18,9 +18,9 @@ import {
 } from '../components'
 import { fmt, rowClick } from '../format'
 import { PlusResults } from '../PlusResults'
-import { profileLabels } from '../strategy'
-import { StrategySelect } from '../StrategySelect'
-import type { AnalyzeOut, Profile, Strategies, TickerAnalysis } from '../types'
+import { entryModeLabels, growthBasisLabels, profileLabels } from '../strategy'
+import { MethodSelects, StrategySelect } from '../StrategySelect'
+import type { AnalyzeOut, Profile, RunMethodOverrides, RunMethods, Strategies, TickerAnalysis } from '../types'
 
 function fundamentalRules(r: TickerAnalysis) {
   return [...r.fundamental, ...(r.earnings ? [r.earnings] : [])]
@@ -69,6 +69,7 @@ function Detail({ r, onApiError }: { r: TickerAnalysis; onApiError: (e: unknown)
 export default function Analysis({
   initialTickers,
   initialProfile,
+  initialMethods,
   strategies,
   run,
   onRun,
@@ -76,6 +77,7 @@ export default function Analysis({
 }: {
   initialTickers: string // '#analysis/ABCD,EFGH' from the Screener: filled in, not run
   initialProfile?: Profile
+  initialMethods?: RunMethods
   strategies: Strategies | null
   run: AnalyzeOut | null
   onRun: (run: AnalyzeOut) => void
@@ -85,10 +87,12 @@ export default function Analysis({
   const [finvizUrl, setFinvizUrl] = useState('')
   const [allowMissing, setAllowMissing] = useState(false)
   const [selected, setSelected] = useState<Profile | undefined>(initialProfile)
+  const [methodOverrides, setMethodOverrides] = useState<RunMethodOverrides>(initialMethods ?? {})
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [open, setOpen] = useState<string | null>(null)
   const profile = selected ?? strategies?.default_profile ?? 'current'
+  const methods = { ...strategies?.default_methods, ...methodOverrides }
   const defaultReady = selected !== undefined || strategies !== null
 
   async function submit(e: FormEvent) {
@@ -97,7 +101,10 @@ export default function Analysis({
     setBusy(true)
     try {
       const list = tickers.split(/[\s,;]+/).filter(Boolean)
-      onRun(await api.analyze(list, finvizUrl.trim() || null, profile === 'current' && allowMissing, profile))
+      onRun(await api.analyze(
+        list, finvizUrl.trim() || null, profile === 'current' && allowMissing, profile,
+        profile === 'current' ? methods : undefined,
+      ))
       setOpen(null)
     } catch (err) {
       setError((err as Error).message)
@@ -111,13 +118,18 @@ export default function Analysis({
   const cols = ['Ticker', 'Verdict', 'Rules', entryLabel, 'Stop', 'Target', 'Shares']
   return (
     <>
-      <PageHeader title="Analysis" aside={run && `Data as of ${run.improved?.as_of ?? run.data_date}`}>
+      <PageHeader title="Analysis" aside={run && (
+        <>
+          <div>Data as of {run.improved?.as_of ?? run.data_date}</div>
+          {run.methods && <div>{entryModeLabels[run.methods.entry_mode]} · {growthBasisLabels[run.methods.growth_basis]}</div>}
+        </>
+      )}>
         Checks US tickers against the selected strategy and builds a trade plan when data is available.
       </PageHeader>
 
       <Panel>
         <form onSubmit={submit} className="flex flex-col gap-6">
-          <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-[1fr_1fr_12rem_auto] xl:items-start">
+          <div className="grid gap-4 sm:grid-cols-2">
             <Field label="Tickers" hint="Separate with spaces or commas">
               <input className={inputClass} placeholder="HZO NIO" value={tickers}
                 onChange={(e) => setTickers(e.target.value)} />
@@ -126,10 +138,13 @@ export default function Analysis({
               <input className={inputClass} placeholder="https://finviz.com/screener.ashx?..." value={finvizUrl}
                 onChange={(e) => setFinvizUrl(e.target.value)} />
             </Field>
+          </div>
+          <div className="grid items-start gap-4 sm:grid-cols-2 xl:grid-cols-3">
             <StrategySelect profile={profile} onChange={setSelected} settings={strategies} busy={busy} />
-            <Button type="submit" className="self-start sm:mt-7" disabled={busy || !defaultReady || (!tickers.trim() && !finvizUrl.trim())}>
-              {busy ? 'Analyzing…' : 'Analyze'}
-            </Button>
+            {profile === 'current' && (
+              <MethodSelects methods={methods} busy={busy}
+                onChange={(change) => setMethodOverrides((previous) => ({ ...previous, ...change }))} />
+            )}
           </div>
           {profile === 'current' && (
             <label className="flex items-center gap-2 text-sm">
@@ -138,6 +153,9 @@ export default function Analysis({
               Missing fundamental data (N/D) does not block: verdict BUY* (incomplete data)
             </label>
           )}
+          <Button type="submit" className="self-start" disabled={busy || !defaultReady || (!tickers.trim() && !finvizUrl.trim())}>
+            {busy ? 'Analyzing…' : 'Analyze'}
+          </Button>
         </form>
         <JobProgress job="analyze" busy={busy} />
         {error && <Message kind="error">{error}</Message>}
@@ -146,7 +164,7 @@ export default function Analysis({
       {run?.improved && <PlusResults run={run.improved} onApiError={onApiError} />}
       {run && !run.improved && (
         <Panel title={`${profileLabels[run.profile ?? 'current']} · ${run.results.length} tickers analyzed`} aside={<RuleLegend />}>
-          <div className="-m-6 overflow-x-auto">
+          <div className="-m-4 overflow-x-auto sm:-m-6">
             <table className="w-full min-w-[720px] text-left">
               <thead className="text-sm text-muted">
                 <tr className="border-b border-line">

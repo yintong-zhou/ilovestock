@@ -1,3 +1,4 @@
+import { motion, useReducedMotion } from 'motion/react'
 import { type ButtonHTMLAttributes, type ReactNode, useEffect, useState } from 'react'
 
 import { api } from './api'
@@ -6,9 +7,9 @@ import type { CriterionResult, Progress, Quality, Running, Status, TradePlan, Ve
 
 export function PageHeader({ title, aside, children }: { title: string; aside?: ReactNode; children?: ReactNode }) {
   return (
-    <header className="mb-8 flex flex-wrap items-end justify-between gap-4 border-b border-line pb-6">
+    <header className="mb-6 flex flex-wrap items-end justify-between gap-x-6 gap-y-2 border-b border-line pb-4 sm:mb-8 sm:pb-6">
       <div>
-        <h1 className="font-heading text-3xl leading-tight font-bold">{title}</h1>
+        <h1 className="font-heading text-2xl leading-tight font-bold tracking-tight sm:text-3xl">{title}</h1>
         {children && <p className="mt-2 max-w-[65ch] text-muted">{children}</p>}
       </div>
       {aside && <div className="text-sm text-muted">{aside}</div>}
@@ -18,14 +19,14 @@ export function PageHeader({ title, aside, children }: { title: string; aside?: 
 
 export function Panel({ title, aside, children }: { title?: string; aside?: ReactNode; children: ReactNode }) {
   return (
-    <section className="mb-6 rounded-md border border-line bg-panel">
+    <section className="mb-6 min-w-0 rounded-md border border-line bg-panel">
       {title && (
-        <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-line px-6 py-4">
+        <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-2 border-b border-line px-4 py-4 sm:px-6">
           <h2 className="text-lg font-semibold">{title}</h2>
           {aside && <div className="text-sm text-muted">{aside}</div>}
         </div>
       )}
-      <div className="p-6">{children}</div>
+      <div className="p-4 sm:p-6">{children}</div>
     </section>
   )
 }
@@ -38,8 +39,8 @@ export function Button({
 }: ButtonHTMLAttributes<HTMLButtonElement> & { variant?: 'primary' | 'quiet' }) {
   const style =
     variant === 'primary'
-      ? 'bg-teal text-white hover:bg-[#25809f]'
-      : 'border border-line text-text hover:border-muted'
+      ? 'bg-teal-tint text-canvas hover:bg-text'
+      : 'border border-line text-text hover:border-muted hover:bg-surface-hover'
   return (
     <button
       className={`h-10 rounded-sm px-4 font-semibold whitespace-nowrap transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${style} ${className}`}
@@ -94,12 +95,12 @@ export function Field({ label, hint, children }: { label: string; hint?: string;
 }
 
 export const inputClass =
-  'h-10 w-full rounded-sm border border-line bg-well px-3 text-text placeholder:text-muted/60 focus:border-teal-tint focus:outline-none'
+  'h-10 w-full rounded-sm border border-line bg-well px-3 text-text caret-teal-tint placeholder:text-muted focus:border-teal-tint'
 
 export function Message({ kind, children }: { kind: 'error' | 'info'; children: ReactNode }) {
   const style = kind === 'error' ? 'border-fail/50 text-fail' : 'border-teal-tint/50 text-teal-tint'
   return (
-    <p role={kind === 'error' ? 'alert' : 'status'} className={`mt-4 rounded-sm border-l-2 bg-well px-4 py-2 ${style}`}>
+    <p role={kind === 'error' ? 'alert' : 'status'} className={`mt-4 rounded-sm border bg-well px-4 py-2 ${style}`}>
       {children}
     </p>
   )
@@ -108,6 +109,7 @@ export function Message({ kind, children }: { kind: 'error' | 'info'; children: 
 /** Phase text and bar of the screen or analysis running on the server. Polls while `busy`, and
  * once on mount: a run started before the page opened (or left and reopened) shows until it ends. */
 export function JobProgress({ job, busy }: { job: keyof Running; busy: boolean }) {
+  const reduceMotion = useReducedMotion()
   const [step, setStep] = useState<Progress | null>(null)
   const [now, setNow] = useState(() => Date.now() / 1000)
 
@@ -149,14 +151,17 @@ export function JobProgress({ job, busy }: { job: keyof Running; busy: boolean }
     <div className="mt-4">
       <div className="mb-2 flex justify-between gap-4 text-sm">
         <span className="min-w-0 break-words">{step.text}</span>
-        {pct !== null && <span className="font-semibold text-teal-tint">{pct}%</span>}
+        {pct === null ? (
+          <span className="shrink-0 text-muted">In progress</span>
+        ) : (
+          <span className="font-semibold text-teal-tint">{pct}%</span>
+        )}
       </div>
       <div role="progressbar" aria-label={step.text} aria-valuemin={0} aria-valuemax={100}
-        aria-valuenow={pct ?? undefined} aria-valuetext={labels.valueText} className="h-2 overflow-hidden rounded-sm bg-well">
-        {pct === null ? (
-          <div className="h-full w-full animate-pulse bg-teal" /> // total not known yet
-        ) : (
-          <div className="h-full bg-teal-tint transition-[width] duration-500" style={{ width: `${pct}%` }} />
+        aria-valuenow={pct ?? undefined} aria-valuetext={labels.valueText} className="h-2 overflow-hidden rounded-sm bg-line">
+        {pct !== null && (
+          <motion.div className="h-full origin-left bg-teal-tint" initial={false}
+            animate={{ scaleX: pct / 100 }} transition={reduceMotion ? { duration: 0 } : undefined} />
         )}
       </div>
       <div className="mt-2 flex justify-between gap-4 text-sm text-muted">
@@ -175,7 +180,7 @@ export function StatusText({ status }: { status: Status }) {
 }
 
 export function VerdictBadge({ verdict }: { verdict: Verdict }) {
-  const style = { BUY: 'bg-green text-canvas', 'BUY*': 'bg-nd text-canvas', 'NO-BUY': 'bg-line text-muted' }[verdict]
+  const style = { BUY: 'bg-pass/10 text-pass', 'BUY*': 'bg-nd/10 text-nd', 'NO-BUY': 'bg-surface-hover text-secondary' }[verdict]
   return (
     <span className={`inline-block rounded-sm px-2 py-0.5 text-sm font-semibold whitespace-nowrap ${style}`}>
       {verdict}
@@ -189,7 +194,7 @@ const cells = (items: CriterionResult[]) =>
     <span
       key={c.name}
       title={`${c.name}: ${c.status}${c.value === null ? '' : ` (${c.value})`}`}
-      className={`size-3 rounded-[2px] ${STATUS_FILL[c.status]}`}
+      className={`size-2 rounded-[2px] ${STATUS_FILL[c.status]}`}
     />
   ))
 
@@ -197,9 +202,9 @@ const cells = (items: CriterionResult[]) =>
 export function RuleMatrix({ fundamental, technical }: { fundamental: CriterionResult[]; technical: CriterionResult[] }) {
   const label = `Fundamental ${passed(fundamental)} of ${fundamental.length} pass, technical ${passed(technical)} of ${technical.length} pass`
   return (
-    <span role="img" aria-label={label} className="inline-flex items-center gap-2">
-      <span className="flex gap-1">{cells(fundamental)}</span>
-      <span className="flex gap-1">{cells(technical)}</span>
+    <span role="img" aria-label={label} className="inline-flex flex-wrap items-center gap-x-2 gap-y-1">
+      {fundamental.length > 0 && <span className="flex flex-wrap gap-0.5 sm:gap-1">{cells(fundamental)}</span>}
+      {technical.length > 0 && <span className="flex flex-wrap gap-0.5 sm:gap-1">{cells(technical)}</span>}
     </span>
   )
 }
@@ -218,10 +223,10 @@ export function RuleGroup({ title, items }: { title: string; items: CriterionRes
 
 export function RuleLegend() {
   return (
-    <span className="inline-flex flex-wrap items-center gap-4">
+    <span className="inline-flex flex-wrap items-center gap-x-3 gap-y-1">
       {(['PASS', 'FAIL', 'N/D'] as Status[]).map((s) => (
-        <span key={s} className="inline-flex items-center gap-2">
-          <span className={`size-3 rounded-[2px] ${STATUS_FILL[s]}`} />
+        <span key={s} className="inline-flex items-center gap-1.5">
+          <span className={`size-2 rounded-[2px] ${STATUS_FILL[s]}`} />
           {s}
         </span>
       ))}

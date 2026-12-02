@@ -86,6 +86,12 @@ profile IDs with `--profile`.
 | 3Q Course (`baseline_course`) | The course's YoY fundamental filters and weekly confirmations |
 | 3Q+ (`improved`) | US stock selection, weighted scorecard, market regime, entry signals and indicative size |
 
+In the web app, **Current 3Q** shows **Entry point** and **Growth basis** next to **Strategy** in Analysis and Screener. The form starts with the values from `config.toml` and applies your choices to that run.
+
+- **Entry point** selects Breakout (last close), Pullback (upper Donchian band), or Restart (previous week high) for the trade plan in Analysis.
+- **Growth basis** selects quarter over quarter (Yahoo) or year over year (Finviz). Screener uses this choice for the fundamental checks. Year over year also enables Finviz growth prefilters.
+- **Analyze these** opens Analysis with the screened tickers, strategy, and the Current 3Q method choices from the completed screen. Review the selections and press **Analyze** to run it.
+
 ```bash
 ilovestock analyze HZO --profile baseline_course --detail
 ilovestock screen --profile improved --max 20
@@ -199,13 +205,15 @@ Every file states the data date, the data sources and the disclaimer.
 
 ### History
 
-Every analysis, from the terminal or the web app, adds one row per ticker to `~/.config/ilovestock/history.csv`: date, data date, verdict, price, entry, stop, target, shares, reasons, and every criterion with its status and value (as JSON, since criterion names can change). Tickers with a data error are not saved. The file opens in Excel.
+Each Current 3Q analysis, from the terminal or the web app, adds one row per ticker to `~/.config/ilovestock/history.csv`, with the date, data date, verdict, price, entry, stop, target, shares, reasons, and every criterion with its status and value (as JSON, since criterion names can change). Tickers with a data error are not saved. The file opens in Excel.
 
 In the web app, the **History** page lists the analyzed tickers and, for each one, every analysis with what changed from the previous one (verdict, criteria, price). There you can add a note, edit verdict, price and levels (the analysis is then marked *edited*), and delete one analysis or a ticker's whole history. To delete several tickers at once, tick them in the list (the box in the header ticks the page) and press **Delete selected**: only tickers shown by the active filter are deleted.
 
 ### Error log
 
-Warnings and errors from the terminal and the web app go to `~/.config/ilovestock/ilovestock-log.csv`, one row each: time, level (WARNING, ERROR, CRITICAL), where it happened, ticker, message and the technical details (the Python traceback). A screen lists the tickers it skipped and the log says why (for example a Finviz 429 or a missing Yahoo statement). The file opens in Excel like the history. Above about 1 MB it becomes `ilovestock-log.1.csv` and a new file starts. When a run has data errors or fails, the terminal prints where the log is; in the web app, the **Log** page shows it.
+Warnings and errors from the terminal and the web app go to `~/.config/ilovestock/ilovestock-log.csv`. Each entry records its time, level, source, ticker, message and any technical details. When Screener skips a ticker, the log explains why, for example a Finviz rate limit or a missing Yahoo statement. At about 1 MB, the file rotates to `ilovestock-log.1.csv` and a new file starts.
+
+In the web app, **Logs** reads the current file newest first. **Search logs** looks through the timestamp, level, source, ticker, message and technical details. Combine it with the **Level** and **Ticker** filters. Choose 25, 50 or 100 rows per page, click a row to expand its details, or use **Download full CSV** to export the current file.
 
 **Download PDF** on the History page (the tickers of the active filter, every page) and on the Watchlist page builds a PDF from the saved analyses, with no new download: a summary table, then one page per ticker with every criterion (value, threshold, status, note), the trade plan, the reasons and your note. Every page carries the disclaimer. Watchlist tickers never analyzed are left out. The PDF uses the standard Helvetica font, so characters outside Latin-1 become an ASCII stand-in (`→` becomes `->`) or `?`.
 
@@ -217,7 +225,7 @@ ilovestock config show    # print the effective config (defaults + file)
 ilovestock config path    # print the config file location
 ```
 
-The config file is `~/.config/ilovestock/config.toml`. CLI options override the file, and the file overrides the built-in defaults:
+The config file is `~/.config/ilovestock/config.toml`. CLI options and the Current 3Q web run selectors take precedence for that run. The file supplies the saved defaults, with built-in defaults for any values it omits.
 
 ```toml
 [portfolio]
@@ -253,15 +261,22 @@ max_candidates_large = 200  # with large and giant caps (--include-large)
 
 ## Web app
 
-A local web app on the same core, for this computer only.
+A local web app on the same core, for this computer only. With the Python package installed, build the frontend from the repository root and start the server.
 
 ```bash
-cd web && npm install && npm run build && cd ..   # once, and after frontend changes
-ilovestock serve                                   # http://127.0.0.1:3000 (or 3001, 3002… if busy)
+npm --prefix web ci
+npm --prefix web run build
+ilovestock serve
 ```
 
+Open the address printed by the server, usually `http://127.0.0.1:3000`. In Windows PowerShell, use `npm.cmd` if `npm` is blocked by the execution policy.
+
 - **PIN.** The first `ilovestock serve` asks you to set a PIN (4 to 8 digits) in the terminal, never in the browser: no other program on this computer can claim the app first. It is stored hashed in `~/.config/ilovestock/web_pin.json`, never in clear. After 5 wrong attempts, the next ones wait 30 seconds. Forgot it? Run `ilovestock pin reset`, then `ilovestock serve` again.
-- **Pages.** Dashboard (the latest saved analysis of every ticker: verdict counts, the criteria that blocked a BUY, the 10 most recent tickers), Portfolio (planned for phase 2), Screener (same search as `ilovestock screen`, with "Analyze these" to fill in the Analysis page and a watchlist download: see [Find candidates](#find-candidates-fundamentals-first)), Analysis (same rules and trade plan as the CLI), History (every saved analysis, with notes, edits and deletion: see [History](#history); the ticker list shows 25 or 50 tickers per page and filters on "all fundamentals PASS" and "all technical PASS"), Watchlist (below), Log (the [error log](#error-log), newest first, with each row's details and a CSV download), Settings (PIN and the same config file as the CLI).
+- **Dashboard.** View the latest saved verdict per ticker, a ranked chart of the criteria that blocked BUY, and the criteria matrix for the 10 most recent tickers.
+- **Screener and Analysis.** Use the same core as `ilovestock screen` and `ilovestock analyze`. Choose the strategy and the Current 3Q method for each run. Expand a 3Q+ result with at least two daily closes to see its price chart, with the pivot and base period when available.
+- **History and Logs.** Review, edit, or delete saved analyses in [History](#history), where the ticker list has 25 or 50 rows per page and filters for passing fundamental or technical criteria. Use [Logs](#error-log) to find warnings and errors.
+- **Settings and Lock.** They sit together at the bottom of the desktop sidebar and side by side on mobile. In Settings, change the PIN or configure portfolio risk, fundamental thresholds, market cap bands, and candidate limits.
+- **Portfolio.** Planned for phase 2.
 - **Progress.** While a screen or an analysis runs, the page shows a bar with the percentage and the current phase (reading the Finviz screener, checking each candidate, analyzing each ticker). The terminal shows the same bar.
 - **Watchlist.** Stocks you might buy. Add one from a result on the Analysis page or from its History page. Each row shows the latest saved analysis; **Refresh** runs the analysis again and saves it in History. The method uses end-of-day data, so during the session Refresh gives the same result as the last close. The list is `~/.config/ilovestock/watchlist.txt`, one ticker per line (max 50), so the terminal reads it too: `ilovestock analyze --watchlist ~/.config/ilovestock/watchlist.txt`.
 
@@ -358,13 +373,27 @@ ruff check .
 ruff format --check .
 ```
 
-Frontend (React + Vite + Tailwind, in `web/`):
+The frontend lives in `web/` and uses React, Vite, Tailwind, Motion for React and Bklit UI Sparkline geometry. See the [brand guidelines](brand-guidelines.md) for the web app's graphite palette, layout, charts and motion.
+
+Start the API in one terminal with the Python environment active.
 
 ```bash
-ilovestock serve          # API on :3000
-cd web && npm run dev     # http://localhost:5173, /api proxied to :3000
-npm run lint
-npm run build
+ilovestock serve --port 3000
+```
+
+From the repository root in a second terminal, start Vite and open `http://localhost:5173`. Vite forwards `/api` requests to `127.0.0.1:3000`.
+
+```bash
+npm --prefix web ci
+npm --prefix web run dev
+```
+
+Run the frontend checks from the repository root.
+
+```bash
+npm --prefix web run lint
+npm --prefix web test
+npm --prefix web run build
 ```
 
 - Default tests never touch the network. They run on real responses recorded in `tests/fixtures/`.

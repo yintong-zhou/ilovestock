@@ -1,21 +1,22 @@
 @import "tailwindcss";
 
-/* Brand palette (brand-guidelines.md) set on a dark desk. Derived tints keep text contrast
-   >= 4.5:1 on the dark panels: brand accent/secondary are used as fills, tints as text. */
+/* Brand accents from brand-guidelines.md, with graphite surfaces for the workspace. */
 @theme {
-  --color-canvas: #16232e; /* brand dark neutral */
-  --color-panel: #1b2a36;
-  --color-well: #121d26; /* inputs, insets */
-  --color-line: #2a3b48;
+  --color-canvas: #111519;
+  --color-panel: #191e24;
+  --color-well: #13181d;
+  --color-line: #303943;
+  --color-surface-hover: #232b33;
   --color-navy: #0b3d62; /* brand primary */
   --color-teal: #1f6f8b; /* brand secondary */
-  --color-teal-tint: #7cc1d9;
+  --color-teal-tint: #8ed3e7;
   --color-green: #2e9e5b; /* brand accent */
-  --color-pass: #52bf7f;
-  --color-fail: #e2786c;
-  --color-nd: #d9b04f;
+  --color-pass: #75c697;
+  --color-fail: #ef9a92;
+  --color-nd: #e2bc73;
   --color-text: #eef3f6; /* brand light neutral */
-  --color-muted: #9aabb8;
+  --color-secondary: #c4cdd5;
+  --color-muted: #a0adb9;
 
   --font-heading: "Merriweather", Georgia, serif;
   --font-sans: "Source Sans 3", system-ui, sans-serif;
@@ -27,6 +28,7 @@
 @layer base {
   html {
     color-scheme: dark;
+    scrollbar-color: #4a5864 var(--color-canvas);
   }
 
   body {
@@ -37,6 +39,45 @@
   :focus-visible {
     outline: 2px solid var(--color-teal-tint);
     outline-offset: 2px;
+  }
+
+  ::selection {
+    background: var(--color-navy);
+    color: var(--color-text);
+  }
+}
+
+.criteria-chart {
+  container: criteria-chart / inline-size;
+}
+
+.criteria-chart-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 2.75rem;
+  column-gap: 0.75rem;
+  align-items: center;
+}
+
+.criteria-chart-plot {
+  grid-column: 1 / -1;
+  grid-row: 2;
+  background-image: repeating-linear-gradient(90deg, var(--color-line) 0 1px, transparent 1px 25%);
+  border-inline-end: 1px solid var(--color-line);
+}
+
+.criteria-chart-axis {
+  grid-column: 1 / -1;
+}
+
+@container criteria-chart (min-width: 24rem) {
+  .criteria-chart-row {
+    grid-template-columns: minmax(0, 3fr) minmax(0, 4fr) 2.75rem;
+  }
+
+  .criteria-chart-axis,
+  .criteria-chart-plot {
+    grid-column: 2;
+    grid-row: 1;
   }
 }
 

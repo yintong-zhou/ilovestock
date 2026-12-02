@@ -58,11 +58,31 @@ class PinStatus(BaseModel):
     unlocked: bool
 
 
-class AnalyzeIn(BaseModel):
+class CurrentMethods(BaseModel):
+    entry_mode: str
+    growth_basis: str
+
+    @classmethod
+    def from_config(cls, cfg: cfgmod.Config) -> "CurrentMethods":
+        return cls(entry_mode=cfg.entry_mode, growth_basis=cfg.growth_basis)
+
+
+class RunOptions(BaseModel):
+    profile: Profile | None = None
+    entry_mode: str | None = None
+    growth_basis: str | None = None
+
+    def method_overrides(self, profile: Profile) -> dict:
+        overrides = self.model_dump(include={"entry_mode", "growth_basis"}, exclude_none=True)
+        if overrides and profile != Profile.CURRENT:
+            raise cfgmod.ConfigError("Entry point and Growth basis are available with Current 3Q")
+        return overrides
+
+
+class AnalyzeIn(RunOptions):
     tickers: list[str] = Field(default_factory=list)
     finviz_url: str | None = None
     allow_missing: bool = False
-    profile: Profile | None = None
 
 
 class AnalyzeOut(BaseModel):
@@ -73,12 +93,12 @@ class AnalyzeOut(BaseModel):
     results: list[TickerAnalysis]
     profile: Profile = Profile.CURRENT
     improved: PlusRun | None = None
+    methods: CurrentMethods | None = None
 
 
-class ScreenIn(BaseModel):
+class ScreenIn(RunOptions):
     max: int = Field(screener.DEFAULT_RESULTS, ge=1, le=screener.MAX_RESULTS)
     include_large: bool = False
-    profile: Profile | None = None
 
 
 class ProgressOut(BaseModel):
@@ -152,6 +172,7 @@ class ScreenOut(BaseModel):
     hits: list[screener.ScreenHit]
     profile: Profile = Profile.CURRENT
     improved: PlusRun | None = None
+    methods: CurrentMethods | None = None
 
 
 def create_app(
@@ -316,10 +337,16 @@ def create_app(
             settings = load_strategies(strategy_path)
         except cfgmod.ConfigError as e:
             raise HTTPException(422, str(e)) from e
+        try:
+            default_methods = CurrentMethods.from_config(cfgmod.load(cfg_path))
+        except (cfgmod.ConfigError, OSError):
+            # Keep the strategy catalog available if Current 3Q's config is invalid.
+            default_methods = None
         return {
             "default_profile": settings.default_profile,
             "profiles": LABELS,
             "edgar_configured": plus_provider is not None or bool(settings.sec_user_agent),
+            "default_methods": default_methods,
         }
 
     @app.post("/api/analyze", dependencies=[Depends(session)])
@@ -328,8 +355,9 @@ def create_app(
             try:
                 settings = load_strategies(strategy_path)
                 profile = settings.resolve(body.profile)
+                overrides = body.method_overrides(profile)
                 parameters = settings.parameters(profile)
-                cfg = cfgmod.load(cfg_path) if profile != Profile.IMPROVED else None
+                cfg = cfgmod.load(cfg_path, overrides) if profile != Profile.IMPROVED else None
                 if body.allow_missing and profile != Profile.CURRENT:
                     raise ValueError("Allow missing is available with Current 3Q")
                 tickers = [inputs.normalize(t) for t in body.tickers]
@@ -391,6 +419,7 @@ def create_app(
             results=results,
             profile=profile,
             improved=improved,
+            methods=CurrentMethods.from_config(cfg) if profile == Profile.CURRENT else None,
         )
         if profile == Profile.CURRENT:
             history.append(results, datetime.now(), history_path)
@@ -406,10 +435,12 @@ def create_app(
             try:
                 settings = load_strategies(strategy_path)
                 profile = settings.resolve(body.profile)
+                overrides = body.method_overrides(profile)
                 parameters = settings.parameters(profile)
                 if body.include_large and profile != Profile.CURRENT:
                     raise cfgmod.ConfigError("Include large is available with Current 3Q")
                 improved = None
+                methods = None
                 if profile == Profile.IMPROVED:
                     improved = run_plus(
                         improved_source(settings.sec_user_agent),
@@ -428,10 +459,13 @@ def create_app(
                         [],
                     )
                 else:
+                    cfg = cfgmod.load(cfg_path, overrides)
+                    if profile == Profile.CURRENT:
+                        methods = CurrentMethods.from_config(cfg)
                     options = {"course": parameters} if profile == Profile.BASELINE else {}
                     result = screener.screen(
                         provider,
-                        cfgmod.load(cfg_path),
+                        cfg,
                         today,
                         body.max,
                         progress=progress,
@@ -454,6 +488,7 @@ def create_app(
             include_large=body.include_large,
             profile=profile,
             improved=improved,
+            methods=methods,
             **vars(result),
         )
         if profile != Profile.CURRENT:

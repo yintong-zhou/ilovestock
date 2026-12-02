@@ -3,9 +3,9 @@ import { type FormEvent, useState } from 'react'
 import { Button, Field, inputClass, JobProgress, Message, PageHeader, Panel } from '../components'
 import { download, pct, points, rowClick } from '../format'
 import { PlusResults } from '../PlusResults'
-import { analysisHash, profileLabels } from '../strategy'
-import { StrategySelect } from '../StrategySelect'
-import type { Profile, ScreenHit, ScreenOut, Strategies } from '../types'
+import { analysisHash, growthBasisLabels, profileLabels } from '../strategy'
+import { MethodSelects, StrategySelect } from '../StrategySelect'
+import type { Profile, RunMethodOverrides, ScreenHit, ScreenOut, Strategies } from '../types'
 
 const MAX_RESULTS = 50 // the list goes to Analysis, which takes at most 50 tickers
 
@@ -48,22 +48,24 @@ export default function Screener({
   result: ScreenOut | null
   busy: boolean // busy and error are owned by App: both survive leaving this page mid-search
   error: string
-  onSearch: (max: number, includeLarge: boolean, profile?: Profile) => Promise<void>
+  onSearch: (max: number, includeLarge: boolean, profile?: Profile, methods?: RunMethodOverrides) => Promise<void>
   strategies: Strategies | null
 }) {
   const [max, setMax] = useState(20)
   const [includeLarge, setIncludeLarge] = useState(false)
   const [selected, setSelected] = useState<Profile>()
+  const [methodOverrides, setMethodOverrides] = useState<RunMethodOverrides>({})
   const [open, setOpen] = useState<string | null>(null)
   const valid = Number.isInteger(max) && max >= 1 && max <= MAX_RESULTS
   const profile = selected ?? strategies?.default_profile ?? 'current'
+  const methods = { ...strategies?.default_methods, ...methodOverrides }
   const defaultReady = selected !== undefined || strategies !== null
   const tickers = result?.improved?.shortlist ?? result?.hits.map((h) => h.ticker) ?? []
 
   async function submit(e: FormEvent) {
     e.preventDefault()
     setOpen(null)
-    await onSearch(max, profile === 'current' && includeLarge, profile)
+    await onSearch(max, profile === 'current' && includeLarge, profile, profile === 'current' ? methods : undefined)
   }
 
   const cols = ['#', 'Ticker', 'Market cap', 'ROIC', 'Op. margin Δ (1y)', 'Quality score']
@@ -75,11 +77,22 @@ export default function Screener({
 
       <Panel>
         <form onSubmit={submit} className="flex flex-col gap-6">
+          <div className="grid items-start gap-4 sm:grid-cols-2 xl:grid-cols-3">
+            <StrategySelect profile={profile} onChange={setSelected} settings={strategies} busy={busy} />
+            {profile === 'current' && (
+              <MethodSelects methods={methods} busy={busy} screening
+                onChange={(change) => setMethodOverrides((previous) => ({ ...previous, ...change }))} />
+            )}
+          </div>
+          {profile === 'current' && (
+            <label className="flex items-center gap-2 text-sm">
+              <input type="checkbox" className="size-4 accent-teal" checked={includeLarge}
+                onChange={(e) => setIncludeLarge(e.target.checked)} />
+              Include large and giant caps: the Market cap rule is skipped, Analysis still fails them on it
+            </label>
+          )}
           <div className="flex flex-wrap items-start gap-4">
-            <div className="w-full sm:w-56">
-              <StrategySelect profile={profile} onChange={setSelected} settings={strategies} busy={busy} />
-            </div>
-            <div className="w-40">
+            <div className="w-32">
               <Field label="Max results" hint={`1 to ${MAX_RESULTS}`}>
                 <input
                   type="number"
@@ -95,13 +108,6 @@ export default function Screener({
               {busy ? 'Searching…' : 'Search'}
             </Button>
           </div>
-          {profile === 'current' && (
-            <label className="flex items-center gap-2 text-sm">
-              <input type="checkbox" className="size-4 accent-teal" checked={includeLarge}
-                onChange={(e) => setIncludeLarge(e.target.checked)} />
-              Include large and giant caps: the Market cap rule is skipped, Analysis still fails them on it
-            </label>
-          )}
         </form>
         {busy && profile !== 'improved' && <Message kind="info">Checking each candidate takes a few seconds. The maximum number of candidates is in Settings.</Message>}
         <JobProgress job="screen" busy={busy} />
@@ -112,12 +118,16 @@ export default function Screener({
       {result && !result.improved && (
         <Panel
           title={`${result.passed} stocks pass every fundamental rule${result.include_large ? ' except Market cap' : ''} · showing the top ${result.hits.length} by quality score`}
-          aside={`${profileLabels[result.profile ?? 'current']} · ${result.candidates} candidates from Finviz`}
+          aside={[
+            profileLabels[result.profile ?? 'current'],
+            result.methods && growthBasisLabels[result.methods.growth_basis],
+            `${result.candidates} candidates from Finviz`,
+          ].filter(Boolean).join(' · ')}
         >
           {result.hits.length === 0 ? (
             <Message kind="info">No stock passes every fundamental rule.</Message>
           ) : (
-            <div className="-m-6 overflow-x-auto">
+            <div className="-m-4 overflow-x-auto sm:-m-6">
               <table className="w-full min-w-[640px] text-left">
                 <thead className="text-sm text-muted">
                   <tr className="border-b border-line">
@@ -175,14 +185,14 @@ export default function Screener({
         <div className="mb-6 -mt-4">
           <Message kind="info">
             Skipped for data errors: {result.errors.join(', ')}.{' '}
-            <a href="#log" className="underline hover:text-text">Details in Log</a>
+            <a href="#logs" className="underline hover:text-text">Details in Logs</a>
           </Message>
         </div>
       )}
 
       {result && tickers.length > 0 && (
         <div className="mb-6 flex flex-wrap gap-3">
-          <Button type="button" onClick={() => { window.location.hash = analysisHash(tickers, result.profile ?? 'current') }}>
+          <Button type="button" onClick={() => { window.location.hash = analysisHash(tickers, result.profile ?? 'current', result.methods) }}>
             Analyze these {tickers.length}
           </Button>
           <Button type="button" variant="quiet" onClick={() => downloadWatchlist(result)}>

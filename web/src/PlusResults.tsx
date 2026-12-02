@@ -1,5 +1,7 @@
-import { useEffect, useRef, useState } from 'react'
+import { motion, useReducedMotion } from 'motion/react'
+import { useState } from 'react'
 
+import { computeSparklineDomain, computeSparklinePoints } from './charts/bklitSparkline'
 import { Message, Panel, WatchButton } from './components'
 import { fmt, pct } from './format'
 import type { PlusResult, PlusRun, Scorecard } from './types'
@@ -46,82 +48,59 @@ function metric(value: string | number | boolean | null) {
 }
 
 function SetupChart({ result }: { result: PlusResult }) {
-  const ref = useRef<HTMLCanvasElement>(null)
+  const reduceMotion = useReducedMotion()
   const { ticker, bars, base, signal } = result
   const pivot = signal?.pivot ?? base?.pivot
   const baseStart = signal?.base_start ?? base?.start
   const baseEnd = signal?.base_end ?? base?.end
   const baseType = signal?.base_type ?? base?.type
 
-  useEffect(() => {
-    const canvas = ref.current
-    const context = canvas?.getContext('2d')
-    if (!canvas || !context || bars.length < 2) return
-
-    function draw() {
-      if (!canvas || !context) return
-      const { width, height } = canvas.getBoundingClientRect()
-      if (!width || !height) return
-      const dpr = window.devicePixelRatio || 1
-      canvas.width = Math.round(width * dpr)
-      canvas.height = Math.round(height * dpr)
-      context.scale(dpr, dpr)
-
-      const style = getComputedStyle(canvas)
-      const pad = 12
-      const closes = bars.map(({ close }) => close)
-      const lo = Math.min(...closes, pivot ?? Infinity)
-      const hi = Math.max(...closes, pivot ?? -Infinity)
-      const x = (index: number) => pad + (index / (bars.length - 1)) * (width - 2 * pad)
-      const y = (price: number) => hi === lo
-        ? height / 2
-        : pad + (1 - (price - lo) / (hi - lo)) * (height - 2 * pad)
-
-      if (baseStart && baseEnd) {
-        const start = bars.findIndex(({ date }) => date >= baseStart)
-        const after = bars.findIndex(({ date }) => date > baseEnd)
-        const stop = after === -1 ? bars.length - 1 : after - 1
-        if (start >= 0 && stop > start) {
-          context.fillStyle = style.getPropertyValue('--color-navy').trim()
-          context.fillRect(x(start), pad, x(stop) - x(start), height - 2 * pad)
-        }
-      }
-
-      if (pivot !== undefined) {
-        context.beginPath()
-        context.strokeStyle = style.getPropertyValue('--color-nd').trim()
-        context.setLineDash([5, 5])
-        context.moveTo(x(0), y(pivot))
-        context.lineTo(x(bars.length - 1), y(pivot))
-        context.stroke()
-        context.setLineDash([])
-      }
-
-      context.beginPath()
-      context.strokeStyle = style.getPropertyValue('--color-teal-tint').trim()
-      context.lineWidth = 2
-      context.moveTo(x(0), y(closes[0]))
-      closes.slice(1).forEach((close, i) => context.lineTo(x(i + 1), y(close)))
-      context.stroke()
-    }
-
-    draw()
-    const observer = new ResizeObserver(draw)
-    observer.observe(canvas)
-    return () => observer.disconnect()
-  }, [bars, pivot, baseStart, baseEnd])
-
   if (bars.length < 2) return null
+  const width = 640
+  const height = 160
+  const pad = 12
+  const closes = bars.map(({ close }) => close)
+  const domain = computeSparklineDomain(pivot === undefined ? closes : [...closes, pivot])
+  const { points, yOf } = computeSparklinePoints(closes, width, height, pad, domain)
+  const start = baseStart ? bars.findIndex(({ date }) => date >= baseStart) : -1
+  const after = baseEnd ? bars.findIndex(({ date }) => date > baseEnd) : -1
+  const stop = after === -1 ? bars.length - 1 : after - 1
+  const hasBase = Boolean(baseEnd) && start >= 0 && stop > start
+  const [min, max] = domain
+  const ticks = [max, (min + max) / 2, min]
   const first = bars[0]
   const last = bars[bars.length - 1]
+
   return (
     <figure>
-      <canvas ref={ref} className="block h-40 w-full rounded-sm bg-well" role="img"
-        aria-label={`${ticker} daily closing prices in US dollars. The caption lists the plotted dates and levels.`} />
+      <div className="grid h-40 grid-cols-[minmax(0,1fr)_auto] rounded-sm border border-line bg-well" role="img"
+        aria-label={`${ticker} daily closing prices in US dollars. The caption lists the plotted dates and levels.`}>
+        <svg viewBox={`0 0 ${width} ${height}`} preserveAspectRatio="none" className="block size-full" aria-hidden="true">
+          {hasBase && (
+            <rect x={points[start].x} y={pad} width={points[stop].x - points[start].x} height={height - 2 * pad}
+              className="fill-navy/70" />
+          )}
+          {ticks.map((tick) => (
+            <line key={tick} x1={pad} x2={width - pad} y1={yOf(tick)} y2={yOf(tick)}
+              className="stroke-line" vectorEffect="non-scaling-stroke" />
+          ))}
+          {pivot !== undefined && (
+            <line x1={pad} x2={width - pad} y1={yOf(pivot)} y2={yOf(pivot)}
+              className="stroke-nd" strokeDasharray="5 5" vectorEffect="non-scaling-stroke" />
+          )}
+          <motion.polyline points={points.map(({ x, y }) => `${x},${y}`).join(' ')}
+            className="fill-none stroke-teal-tint" strokeWidth={2} strokeLinejoin="round" strokeLinecap="round"
+            vectorEffect="non-scaling-stroke" initial={reduceMotion ? false : { pathLength: 0 }}
+            animate={{ pathLength: 1 }} transition={{ duration: reduceMotion ? 0 : 0.4 }} />
+        </svg>
+        <div className="flex flex-col justify-between py-1 pr-3 text-right text-xs text-muted" aria-hidden="true">
+          {ticks.map((tick) => <span key={tick}>${fmt(tick)}</span>)}
+        </div>
+      </div>
       <figcaption className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-sm text-muted">
         <span>Close ${fmt(first.close)} on {first.date} to ${fmt(last.close)} on {last.date}</span>
         {pivot !== undefined && <span>Dashed pivot ${fmt(pivot)}</span>}
-        {baseStart && baseEnd && (
+        {hasBase && (
           <span>Shaded type {baseType} base from {baseStart} to {baseEnd}</span>
         )}
       </figcaption>
