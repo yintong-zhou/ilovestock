@@ -74,6 +74,11 @@ export interface Sizing {
   reason: string | null
 }
 
+export interface PriceBar {
+  date: string
+  close: number
+}
+
 export interface PlusResult {
   ticker: string
   price: number | null
@@ -99,7 +104,8 @@ export interface PlusResult {
   sizing: Sizing | null
   entry_reasons: string[]
   candidate: boolean
-  bars: { date: string; close: number }[]
+  verdict?: Verdict | null
+  bars: PriceBar[]
   error: string | null
 }
 
@@ -108,10 +114,10 @@ export interface PlusRun {
   fundamentals_source?: 'yahoo' | 'sec'
   indexes_above_sma?: Record<string, boolean | null>
   weights_version: string
-  regime: string
+  regime: string | null
   breadth: number | null
   universe_size: number
-  liquid_count: number
+  liquid_count: number | null
   coverage_errors: string[]
   sample: Record<string, string>
   results: PlusResult[]
@@ -164,6 +170,7 @@ export interface TickerAnalysis {
   price: number | null
   fundamentals_date: string | null
   quality: Quality | null
+  bars?: PriceBar[]
 }
 
 export interface AnalyzeOut {
@@ -253,6 +260,21 @@ export interface HistoryRow {
 export interface ArchivedAnalysis extends Pick<HistoryRow, 'id' | 'ticker' | 'analyzed_at'> {
   profile: 'improved' | 'baseline_course'
   outcome: string
+  evaluation?: {
+    verdict: Verdict | null
+    price: number | null
+    entry: number | null
+    stop: number | null
+    target: number | null
+    tier: string | null
+    score: number | null
+    timing_phase: string | null
+    timing_score: number | null
+    signal: string | null
+    exclusion: string | null
+    entry_reason: string | null
+    criteria: CriterionResult[]
+  } | null
 }
 
 export type HistoryEdit = Partial<Pick<HistoryRow, 'verdict' | 'price' | 'entry' | 'stop' | 'target' | 'shares' | 'note'>>

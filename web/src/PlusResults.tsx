@@ -1,8 +1,7 @@
-import { motion, useReducedMotion } from 'motion/react'
 import { useState } from 'react'
 
-import { computeSparklineDomain, computeSparklinePoints } from './charts/bklitSparkline'
-import { ColumnCaption, Message, Panel, RecordPurchaseLink, TableViewport, WatchButton } from './components'
+import { PriceChart } from './charts/PriceChart'
+import { ColumnCaption, Message, Panel, RecordPurchaseLink, TableViewport, VerdictBadge, WatchButton } from './components'
 import { fmt, pct } from './format'
 import type { PlusResult, PlusRun, Scorecard, Timing } from './types'
 
@@ -70,67 +69,6 @@ function metric(value: string | number | boolean | null) {
   if (typeof value === 'boolean') return value ? 'Yes' : 'No'
   if (typeof value !== 'number') return value ?? 'N/D'
   return value.toLocaleString('en-US', { maximumFractionDigits: 4 })
-}
-
-function SetupChart({ result }: { result: PlusResult }) {
-  const reduceMotion = useReducedMotion()
-  const { ticker, bars, base, signal } = result
-  const pivot = signal?.pivot ?? base?.pivot
-  const baseStart = signal?.base_start ?? base?.start
-  const baseEnd = signal?.base_end ?? base?.end
-  const baseType = signal?.base_type ?? base?.type
-
-  if (bars.length < 2) return null
-  const width = 640
-  const height = 160
-  const pad = 12
-  const closes = bars.map(({ close }) => close)
-  const domain = computeSparklineDomain(pivot === undefined ? closes : [...closes, pivot])
-  const { points, yOf } = computeSparklinePoints(closes, width, height, pad, domain)
-  const start = baseStart ? bars.findIndex(({ date }) => date >= baseStart) : -1
-  const after = baseEnd ? bars.findIndex(({ date }) => date > baseEnd) : -1
-  const stop = after === -1 ? bars.length - 1 : after - 1
-  const hasBase = Boolean(baseEnd) && start >= 0 && stop > start
-  const [min, max] = domain
-  const ticks = [max, (min + max) / 2, min]
-  const first = bars[0]
-  const last = bars[bars.length - 1]
-
-  return (
-    <figure>
-      <div className="grid h-36 grid-cols-[minmax(0,1fr)_auto] rounded-sm border border-line bg-well @min-[28rem]/panel:h-40" role="img"
-        aria-label={`${ticker} daily closing prices in US dollars. The caption lists the plotted dates and levels.`}>
-        <svg viewBox={`0 0 ${width} ${height}`} preserveAspectRatio="none" className="block size-full" aria-hidden="true">
-          {hasBase && (
-            <rect x={points[start].x} y={pad} width={points[stop].x - points[start].x} height={height - 2 * pad}
-              className="fill-navy/70" />
-          )}
-          {ticks.map((tick) => (
-            <line key={tick} x1={pad} x2={width - pad} y1={yOf(tick)} y2={yOf(tick)}
-              className="stroke-line" vectorEffect="non-scaling-stroke" />
-          ))}
-          {pivot !== undefined && (
-            <line x1={pad} x2={width - pad} y1={yOf(pivot)} y2={yOf(pivot)}
-              className="stroke-nd" strokeDasharray="5 5" vectorEffect="non-scaling-stroke" />
-          )}
-          <motion.polyline points={points.map(({ x, y }) => `${x},${y}`).join(' ')}
-            className="fill-none stroke-teal-tint" strokeWidth={2} strokeLinejoin="round" strokeLinecap="round"
-            vectorEffect="non-scaling-stroke" initial={reduceMotion ? false : { pathLength: 0 }}
-            animate={{ pathLength: 1 }} transition={{ duration: reduceMotion ? 0 : 0.4 }} />
-        </svg>
-        <div className="flex flex-col justify-between py-1 pr-3 text-right text-xs text-muted" aria-hidden="true">
-          {ticks.map((tick) => <span key={tick}>${fmt(tick)}</span>)}
-        </div>
-      </div>
-      <figcaption className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-sm text-muted">
-        <span>Close ${fmt(first.close)} on {first.date} to ${fmt(last.close)} on {last.date}</span>
-        {pivot !== undefined && <span>Dashed pivot ${fmt(pivot)}</span>}
-        {hasBase && (
-          <span>Shaded type {baseType} base from {baseStart} to {baseEnd}</span>
-        )}
-      </figcaption>
-    </figure>
-  )
 }
 
 function ScoreDetails({ card }: { card: Scorecard }) {
@@ -210,18 +148,29 @@ function CriteriaTable({ label: caption, criteria }: { label: string; criteria: 
   )
 }
 
-function ResultDetail({ result, onApiError }: { result: PlusResult; onApiError?: (error: unknown) => void }) {
+function ResultDetail({ result, screening, onApiError }: {
+  result: PlusResult
+  screening: boolean
+  onApiError?: (error: unknown) => void
+}) {
   const { base, signal, sizing, snapshot_observed_at: observed, sec_dilution: dilution } = result
   const classification = [result.sector, result.industry].filter(Boolean).join(' · ')
   const approximate = dilution?.share_precision ? '≈' : ''
   const openPassed = result.entry_reasons.includes('SIGNAL_OPEN_ALREADY_PASSED')
   const failed = [...result.universe, ...result.knockouts]
     .filter(({ status }) => status !== 'PASS' && status !== 'NOT_APPLICABLE')
+  const pivot = signal?.pivot ?? base?.pivot
+  const chartBase = signal?.base_type != null && signal.base_start && signal.base_end
+    ? { type: signal.base_type, start: signal.base_start, end: signal.base_end }
+    : base ?? undefined
   return (
     <div className="grid gap-3 border-t border-line bg-canvas/40 p-3 @min-[44rem]/panel:gap-4 @min-[44rem]/panel:p-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h3 className="font-heading text-lg font-bold">{result.ticker}</h3>
+          <div className="flex flex-wrap items-center gap-3">
+            <h3 className="font-heading text-lg font-bold">{result.ticker}</h3>
+            {!screening && <VerdictBadge verdict={result.verdict ?? (result.candidate ? 'BUY' : 'NO-BUY')} />}
+          </div>
           {classification && <p className="text-sm text-muted">{classification}</p>}
           <p className="text-sm text-muted">
             {observed ? (
@@ -269,7 +218,7 @@ function ResultDetail({ result, onApiError }: { result: PlusResult; onApiError?:
           </ul>
         </div>
       )}
-      {result.entry_reasons.length > 0 && (
+      {!screening && result.entry_reasons.length > 0 && (
         <div>
           <h3 className="mb-1 font-semibold">Entry checks</h3>
           <ul className="list-disc space-y-1 pl-5 text-sm text-muted">
@@ -281,7 +230,7 @@ function ResultDetail({ result, onApiError }: { result: PlusResult; onApiError?:
           </ul>
         </div>
       )}
-      {signal && (
+      {!screening && signal && (
         <div>
           <h3 className="mb-1 font-semibold">{label(signal.kind)} on {signal.signal_date}</h3>
           <p className="text-sm text-muted">
@@ -290,14 +239,14 @@ function ResultDetail({ result, onApiError }: { result: PlusResult; onApiError?:
           </p>
         </div>
       )}
-      {base && !signal?.base_start && (result.bars.length < 2 || signal) && (
+      {!screening && base && !signal?.base_start && (result.bars.length < 2 || signal) && (
         <p className="text-sm text-muted">Type {base.type} base. Detected pivot ${fmt(base.pivot)}.</p>
       )}
-      {sizing && (
+      {!screening && sizing && (
         <div>
           <h3 className="mb-1 font-semibold">{openPassed ? 'Historical sizing reference' : 'Indicative size for the next open'}</h3>
           {!openPassed && (
-            <p className="mb-2 text-sm text-muted">Opening price pending. Size is indicative at the reference price.</p>
+            <p className="mb-2 text-sm text-muted">A BUY is conditional on the next opening price being at or below the entry limit. Size uses the reference price.</p>
           )}
           <dl className="grid grid-cols-2 gap-x-4 gap-y-2 @min-[32rem]/panel:grid-cols-3">
             {[
@@ -320,16 +269,17 @@ function ResultDetail({ result, onApiError }: { result: PlusResult; onApiError?:
           <p className="mt-2 text-sm text-muted">Portfolio checks require actual positions and available cash.</p>
         </div>
       )}
-      <SetupChart result={result} />
-      {result.timing && <TimingDetails timing={result.timing} />}
+      {!screening && <PriceChart ticker={result.ticker} bars={result.bars} base={chartBase}
+        level={pivot === undefined ? undefined : { label: 'Pivot', price: pivot }} />}
+      {!screening && result.timing && <TimingDetails timing={result.timing} />}
       {result.scorecard && <ScoreDetails card={result.scorecard} />}
     </div>
   )
 }
 
-function ResultList({ results, showRanks = true, onApiError }: {
+function ResultList({ results, screening, onApiError }: {
   results: PlusResult[]
-  showRanks?: boolean
+  screening: boolean
   onApiError?: (error: unknown) => void
 }) {
   const [open, setOpen] = useState<string | null>(null)
@@ -341,9 +291,14 @@ function ResultList({ results, showRanks = true, onApiError }: {
             <th role="columnheader" scope="col" className="py-2 pr-4 font-normal">Ticker</th>
             <th role="columnheader" scope="col" className="py-2 pr-4 font-normal">Tier</th>
             <th role="columnheader" scope="col" className="py-2 pr-4 text-right font-normal">Score</th>
-            {showRanks && <th role="columnheader" scope="col" className="py-2 pr-4 text-right font-normal">RS percentile</th>}
-            <th role="columnheader" scope="col" className="py-2 pr-4 font-normal">Signal</th>
-            <th role="columnheader" scope="col" className="py-2 font-normal">Timing</th>
+            {!screening && (
+              <>
+                <th role="columnheader" scope="col" className="py-2 pr-4 font-normal">Verdict</th>
+                <th role="columnheader" scope="col" className="py-2 pr-4 font-normal">Price levels (USD)</th>
+                <th role="columnheader" scope="col" className="py-2 pr-4 font-normal">Signal</th>
+                <th role="columnheader" scope="col" className="py-2 font-normal">Timing</th>
+              </>
+            )}
           </tr>
         </thead>
         {results.map((r) => {
@@ -363,27 +318,40 @@ function ResultList({ results, showRanks = true, onApiError }: {
                   {tier ? label(tier) : r.error ? 'Data error' : 'Excluded'}
                 </td>
                 <td role="cell" className="py-2 pr-4 text-right"><ColumnCaption>Score</ColumnCaption>{fmt(r.scorecard?.score, 1)}</td>
-                {showRanks && (
-                  <td role="cell" className="py-2 pr-4 text-right">
-                    <ColumnCaption>RS percentile</ColumnCaption>{pct(r.rs_percentile === null ? null : r.rs_percentile * 100)}
-                  </td>
+                {!screening && (
+                  <>
+                    <td role="cell" className="py-2 pr-4">
+                      <ColumnCaption>Verdict</ColumnCaption>
+                      <VerdictBadge verdict={r.verdict ?? (r.candidate ? 'BUY' : 'NO-BUY')} />
+                    </td>
+                    <td role="cell" className="py-2 pr-4 tabular-nums">
+                      <ColumnCaption>Price levels (USD)</ColumnCaption>
+                      {r.sizing ? (
+                        <>
+                          <span className="block whitespace-nowrap">Entry ≤ {fmt(r.sizing.max_entry)}</span>
+                          <span className="block whitespace-nowrap text-sm text-muted">Stop {fmt(r.sizing.stop)}</span>
+                        </>
+                      ) : <span className="text-muted">N/D</span>}
+                    </td>
+                    <td role="cell" className="py-2 pr-4 wrap-anywhere">
+                      <ColumnCaption>Signal</ColumnCaption>
+                      {r.signal ? label(r.signal.kind) : <span className="text-muted">None</span>}
+                    </td>
+                    <td role="cell" className="py-2 wrap-anywhere">
+                      <ColumnCaption>Timing</ColumnCaption>
+                      {r.timing ? (
+                        <><span className={phaseColor(r.timing.phase)}>{label(r.timing.phase)}</span>{' '}
+                          <span className="text-sm text-muted tabular-nums">{fmt(r.timing.score, 0)}</span></>
+                      ) : <span className="text-muted">N/D</span>}
+                    </td>
+                  </>
                 )}
-                <td role="cell" className="py-2 pr-4 wrap-anywhere">
-                  <ColumnCaption>Signal</ColumnCaption>
-                  {r.signal ? label(r.signal.kind) : <span className="text-muted">None</span>}
-                  {r.candidate && <span className="block text-sm text-pass">Candidate</span>}
-                </td>
-                <td role="cell" className="py-2 wrap-anywhere">
-                  <ColumnCaption>Timing</ColumnCaption>
-                  {r.timing ? (
-                    <><span className={phaseColor(r.timing.phase)}>{label(r.timing.phase)}</span>{' '}
-                      <span className="text-sm text-muted tabular-nums">{fmt(r.timing.score, 0)}</span></>
-                  ) : <span className="text-muted">N/D</span>}
-                </td>
               </tr>
               {expanded && (
                 <tr role="row" className="reflow-detail">
-                  <td role="cell" colSpan={showRanks ? 6 : 5} data-full className="p-0"><ResultDetail result={r} onApiError={onApiError} /></td>
+                  <td role="cell" colSpan={screening ? 3 : 7} data-full className="p-0">
+                    <ResultDetail result={r} screening={screening} onApiError={onApiError} />
+                  </td>
                 </tr>
               )}
             </tbody>
@@ -413,25 +381,29 @@ export function PlusResults({
   const sample = Object.entries(run.sample)
   return (
     <Panel title={screening ? 'iGrowth+ shortlist' : 'iGrowth+ analysis'} aside={`${source} · Weights ${run.weights_version} · ${run.as_of}`}>
-      <dl className="mb-4 flex flex-wrap gap-x-8 gap-y-2">
-        <div>
-          <dt className="text-sm text-muted">Market regime</dt>
-          <dd className="font-semibold">{label(run.regime)}</dd>
-        </div>
-        <div>
-          <dt className="text-sm text-muted">{indexes.length ? 'Indexes above SMA' : 'Breadth'}</dt>
-          <dd className="font-semibold">
-            {indexes.length && run.breadth !== null
-              ? `${indexes.filter(([, above]) => above === true).length} of ${indexes.length}`
-              : pct(run.breadth === null ? null : run.breadth * 100)}
-          </dd>
-        </div>
-        <div>
-          <dt className="text-sm text-muted">Liquid universe</dt>
-          <dd className="font-semibold">{run.liquid_count} of {run.universe_size} evaluated</dd>
-        </div>
-      </dl>
-      {indexes.length > 0 && (
+      {screening ? (
+        <p className="mb-4 text-sm text-muted">{run.universe_size} stocks checked for growth, quality, and valuation.</p>
+      ) : (
+        <dl className="mb-4 flex flex-wrap gap-x-8 gap-y-2">
+          <div>
+            <dt className="text-sm text-muted">Market regime</dt>
+            <dd className="font-semibold">{run.regime ? label(run.regime) : 'N/D'}</dd>
+          </div>
+          <div>
+            <dt className="text-sm text-muted">{indexes.length ? 'Indexes above SMA' : 'Breadth'}</dt>
+            <dd className="font-semibold">
+              {indexes.length && run.breadth !== null
+                ? `${indexes.filter(([, above]) => above === true).length} of ${indexes.length}`
+                : pct(run.breadth === null ? null : run.breadth * 100)}
+            </dd>
+          </div>
+          <div>
+            <dt className="text-sm text-muted">Liquid universe</dt>
+            <dd className="font-semibold">{run.liquid_count} of {run.universe_size} evaluated</dd>
+          </div>
+        </dl>
+      )}
+      {!screening && indexes.length > 0 && (
         <dl className="mb-4 flex flex-wrap gap-x-8 gap-y-2">
           {indexes.map(([name, above]) => (
             <div key={name}>
@@ -444,7 +416,7 @@ export function PlusResults({
       {sample.length > 0 && (
         <details className="mb-5 text-sm">
           <summary className="cursor-pointer rounded-sm py-2 font-semibold text-teal-tint">Sample composition</summary>
-          <p className="max-w-[65ch] text-muted">Stock rankings use the liquid stocks in this Finviz sample.</p>
+          <p className="max-w-[65ch] text-muted">Relative valuation uses eligible stocks from this Finviz sample.</p>
           <ul className="my-2 grid gap-x-4 gap-y-1 sm:grid-cols-3 md:grid-cols-4">
             {sample.map(([ticker, band]) => (
               <li key={ticker}>{ticker} <span className="text-muted">{band}</span></li>
@@ -460,13 +432,7 @@ export function PlusResults({
           </ul>
         </details>
       )}
-      {!screening && sample.length === 0 && results.length > 0 && (
-        <p className="mb-4 max-w-[65ch] text-sm text-muted">
-          Analysis leaves out the criteria ranked against the Screener sample (V-01, M-01, M-05),
-          so the Screener can give the same stock a different score and tier.
-        </p>
-      )}
-      {results.length > 0 ? <ResultList results={results} showRanks={sample.length > 0} onApiError={onApiError} /> : (
+      {results.length > 0 ? <ResultList results={results} screening={screening} onApiError={onApiError} /> : (
         <Message kind="info">{screening ? 'The shortlist is empty for this run.' : 'No tickers were evaluated.'}</Message>
       )}
       {other.length > 0 && (
@@ -474,7 +440,7 @@ export function PlusResults({
           <summary className="cursor-pointer rounded-sm py-2 font-semibold text-teal-tint">
             Other evaluated stocks ({other.length})
           </summary>
-          <ResultList results={other} />
+          <ResultList results={other} screening />
         </details>
       )}
     </Panel>

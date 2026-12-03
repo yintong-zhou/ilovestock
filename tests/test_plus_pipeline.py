@@ -127,16 +127,32 @@ def test_analysis_loads_only_requested_tickers_and_market_indexes(tmp_path):
     assert analysis.regime == "HALF"
     assert scan.shortlist == ["AAA"]
     assert {"V-01", "M-01", "M-05"}.isdisjoint(rule.id for rule in row.scorecard.criteria)
-    assert row.signal == scan.results[0].signal
     assert row.signal.kind == "BREAKOUT"
     assert row.candidate and row.sizing.shares > 0
     assert row.bars
-    assert scan.regime == "FULL"
-    assert scan.liquid_count == 2  # knockout losers still count as liquid
     assert scan.results[1].knockouts[-1].status == "FAIL"
 
 
-def test_screening_coverage_error_does_not_change_index_regime(tmp_path):
+def test_screener_only_filters_fundamentals(tmp_path):
+    from ilovestock.plus import run_plus
+
+    class FundamentalSources(FixtureSources):
+        def history(self, ticker):
+            assert ticker in ("AAA", "BBB"), ticker
+            return super().history(ticker)[["Close", "Stock Splits"]]
+
+    cfg = load_strategies(tmp_path / "strategies.toml").improved
+    cfg["universe"].update(min_price=100, min_adv_value=1e12)
+    scan = run_plus(FundamentalSources(), cfg, datetime.fromisoformat("2026-06-12T18:00:00-04:00"))
+    assert scan.shortlist == ["AAA"]
+    row, rejected = scan.results
+    assert {rule.id[0] for rule in row.scorecard.criteria} == {"G", "Q", "V"}
+    assert row.signal is row.sizing is row.timing is row.verdict is None
+    assert rejected.knockouts[-1].status == "FAIL"
+    assert scan.regime is None and scan.indexes_above_sma == {}
+
+
+def test_screener_reports_fundamental_coverage_errors(tmp_path):
     from ilovestock.plus import run_plus
 
     class BrokenData(FixtureSources):
@@ -149,9 +165,20 @@ def test_screening_coverage_error_does_not_change_index_regime(tmp_path):
     scan = run_plus(
         BrokenData(), settings.improved, datetime.fromisoformat("2026-06-12T18:00:00-04:00")
     )
-    assert scan.breadth == 1
-    assert scan.regime == "FULL"
     assert scan.coverage_errors[0].startswith("BBB")
+    card = scan.results[0].scorecard
+    assert next(r for r in card.criteria if r.id == "V-01").status == "PASS"
+
+
+def test_screener_uses_the_previous_close_until_yahoo_publishes_the_session(tmp_path):
+    from ilovestock.plus import run_plus
+
+    cfg = load_strategies(tmp_path / "strategies.toml").improved
+    # Monday after the close; the fixture's last bar is Friday 2026-06-12.
+    late = run_plus(FixtureSources(), cfg, datetime.fromisoformat("2026-06-15T16:05:00-04:00"))
+    assert late.shortlist == ["AAA"] and not late.coverage_errors
+    stale = run_plus(FixtureSources(), cfg, datetime.fromisoformat("2026-06-16T18:00:00-04:00"))
+    assert all(row.error for row in stale.results)
 
 
 def test_stale_index_bar_blocks_entry_even_if_stock_data_is_complete(tmp_path):
@@ -192,9 +219,9 @@ def test_api_serves_and_archives_the_same_strategy_in_both_flows(tmp_path, monke
     assert response.status_code == 200, response.text
     row = response.json()["improved"]["results"][0]
     assert response.json()["improved"]["sample"] == {}
-    assert (
-        response.json()["improved"]["indexes_above_sma"] == screen["improved"]["indexes_above_sma"]
-    )
+    assert row["verdict"] == "BUY"
+    assert row["sizing"]["stop"] < row["sizing"]["entry"] <= row["sizing"]["max_entry"]
+    assert screen["improved"]["results"][0]["verdict"] is None
     assert row["sizing"]["shares"] > 0
     assert row["timing"]["phase"] == "ENTRY"
     assert [c["id"] for c in row["timing"]["criteria"]][0] == "T-01"
@@ -205,6 +232,15 @@ def test_api_serves_and_archives_the_same_strategy_in_both_flows(tmp_path, monke
         "improved",
         "Entry candidate",
     )
+    (watch_analysis,) = client.get("/api/history/archived", params={"evaluation": True}).json()
+    evaluation = watch_analysis["evaluation"]
+    assert evaluation["verdict"] == "BUY"
+    assert evaluation["tier"] == row["scorecard"]["tier"]
+    assert evaluation["score"] == row["scorecard"]["score"]
+    assert evaluation["timing_phase"] == "ENTRY"
+    assert evaluation["signal"] == "BREAKOUT"
+    assert evaluation["entry"] == pytest.approx(52.8045)
+    assert evaluation["stop"] == pytest.approx(49.2525)
     assert not (tmp_path / "history.csv").exists()
 
 
@@ -226,8 +262,11 @@ def test_opening_already_passed_blocks_the_candidate(tmp_path):
     from ilovestock.plus import run_plus
 
     cfg = load_strategies(tmp_path / "strategies.toml").improved
-    run = run_plus(FixtureSources(), cfg, datetime.fromisoformat("2026-06-15T10:00:00-04:00"))
+    run = run_plus(
+        FixtureSources(), cfg, datetime.fromisoformat("2026-06-15T10:00:00-04:00"), tickers=["AAA"]
+    )
     assert not run.results[0].candidate
+    assert run.results[0].verdict == "NO-BUY"
     assert "SIGNAL_OPEN_ALREADY_PASSED" in run.results[0].entry_reasons
     assert run.results[0].timing.phase == "EXPIRED"
 
@@ -243,7 +282,9 @@ def test_missing_market_cap_excludes_one_stock_without_blocking_others(tmp_path)
             return quarters
 
     cfg = load_strategies(tmp_path / "strategies.toml").improved
-    run = run_plus(NoShares(), cfg, datetime.fromisoformat("2026-06-12T18:00:00-04:00"))
+    run = run_plus(
+        NoShares(), cfg, datetime.fromisoformat("2026-06-12T18:00:00-04:00"), tickers=["AAA", "BBB"]
+    )
     assert run.regime == "FULL"
     assert run.liquid_count == 1
     assert any(r.code == "U-04_MISSING_DATA" for r in run.results[1].universe)
@@ -338,7 +379,9 @@ def test_earnings_blackout_stops_a_valid_setup(tmp_path):
             return meta
 
     cfg = load_strategies(tmp_path / "strategies.toml").improved
-    run = run_plus(BeforeEarnings(), cfg, datetime.fromisoformat("2026-06-12T18:00:00-04:00"))
+    run = run_plus(
+        BeforeEarnings(), cfg, datetime.fromisoformat("2026-06-12T18:00:00-04:00"), tickers=["AAA"]
+    )
     row = next(r for r in run.results if r.ticker == "AAA")
     assert row.signal.kind == "BREAKOUT"
     assert not row.candidate
@@ -471,7 +514,9 @@ def test_close_above_chase_limit_keeps_next_open_pending(tmp_path, monkeypatch):
         lambda daily, *_: Signal("RESTART", 47.8, "donchian", 47, 47.8, daily.index[-1].date()),
     )
     cfg = load_strategies(tmp_path / "strategies.toml").improved
-    run = plus.run_plus(FixtureSources(), cfg, datetime.fromisoformat("2026-06-12T18:00:00-04:00"))
+    run = plus.run_plus(
+        FixtureSources(), cfg, datetime.fromisoformat("2026-06-12T18:00:00-04:00"), tickers=["AAA"]
+    )
     row = next(r for r in run.results if r.ticker == "AAA")
     assert row.price > row.sizing.max_entry
     assert "SKIPPED_CHASE" not in row.entry_reasons

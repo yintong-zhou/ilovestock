@@ -1,6 +1,7 @@
 import { type FormEvent, useState } from 'react'
 
 import { api } from '../api'
+import { PriceChart } from '../charts/PriceChart'
 import {
   Button,
   ColumnCaption,
@@ -49,6 +50,8 @@ function Detail({ r, onApiError }: { r: TickerAnalysis; onApiError: (e: unknown)
       ) : (
         <div className="grid gap-6 @min-[64rem]/panel:grid-cols-[minmax(0,1fr)_20rem]">
           <div className="flex min-w-0 flex-col gap-6">
+            <PriceChart ticker={r.ticker} bars={r.bars}
+              level={r.plan ? { label: 'Entry', price: r.plan.entry } : undefined} />
             {r.reasons.length > 0 && (
               <div>
                 <h3 className="mb-2 font-semibold text-muted">

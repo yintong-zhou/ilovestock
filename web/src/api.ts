@@ -46,7 +46,8 @@ export const api = {
   screen: (max: number, include_large: boolean, profile?: Profile, methods?: RunMethodOverrides, run_id?: string) =>
     request<ScreenOut>('POST', '/api/screen', { max, include_large, profile, ...methods, run_id }),
   history: () => request<HistoryRow[]>('GET', '/api/history'),
-  archivedAnalyses: () => request<ArchivedAnalysis[]>('GET', '/api/history/archived'),
+  archivedAnalyses: (evaluation = false) =>
+    request<ArchivedAnalysis[]>('GET', evaluation ? '/api/history/archived?evaluation=true' : '/api/history/archived'),
   editHistory: (id: string, changes: HistoryEdit) => request<HistoryRow>('PATCH', `/api/history/${encodeURIComponent(id)}`, changes),
   deleteHistory: (id: string) => request<void>('DELETE', `/api/history/${encodeURIComponent(id)}`),
   deleteTickerHistory: (ticker: string) =>

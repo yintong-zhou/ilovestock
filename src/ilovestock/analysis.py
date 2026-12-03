@@ -1,13 +1,14 @@
 """One ticker end to end: data -> criteria -> trade plan -> verdict. Shared by CLI and API."""
 
 import logging
+import math
 from collections.abc import Callable
 from datetime import date
 
 import pandas as pd
 
 from ilovestock.config import Config
-from ilovestock.models import CriterionResult, Fundamentals, TickerAnalysis, Verdict
+from ilovestock.models import Bar, CriterionResult, Fundamentals, TickerAnalysis, Verdict
 from ilovestock.providers.base import BENCHMARK, MarketDataProvider
 from ilovestock.quality import quality
 from ilovestock.rules.earnings import earnings, post_earnings
@@ -19,6 +20,15 @@ from ilovestock.rules.verdict import verdict
 logger = logging.getLogger(__name__)
 # progress(text, done, total): what is running and how far; total 0 = not known yet
 Progress = Callable[[str, int, int], None]
+
+
+def close_bars(daily: pd.DataFrame, limit: int) -> list[Bar]:
+    closes = daily["Close"].dropna()
+    return [
+        Bar(day.date(), float(close))
+        for day, close in closes.iloc[-limit:].items()
+        if math.isfinite(close)
+    ]
 
 
 def fundamental_checks(
@@ -53,6 +63,7 @@ def analyze(
         plan = trade_plan(daily, cfg)
         v, reasons = verdict(fund_results, tech_results, earn, plan, allow_missing)
         q = quality(fund)
+        bars = close_bars(daily, 130)
     except Exception as e:  # malformed data: this ticker fails, not the benchmark or the run
         logger.error("Analysis error", exc_info=True, extra={"ticker": ticker})
         msg = f"{type(e).__name__}: {e}"
@@ -69,6 +80,7 @@ def analyze(
         price=round(float(daily["Close"].iloc[-1]), 2),
         fundamentals_date=fund.fetched,
         quality=q,
+        bars=bars,
     )
 
 

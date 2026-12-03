@@ -6,13 +6,13 @@ from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime, time, timedelta
-from statistics import median
 from typing import Protocol
 
 import pandas as pd
 
-from ilovestock.analysis import Progress
+from ilovestock.analysis import Progress, close_bars
 from ilovestock.market_calendar import NY, session_close, sessions
+from ilovestock.models import Bar, Verdict
 from ilovestock.plus_score import (
     NA,
     Check,
@@ -72,12 +72,6 @@ class Sources(Protocol):
 
 
 @dataclass(frozen=True)
-class Bar:
-    date: date
-    close: float
-
-
-@dataclass(frozen=True)
 class ChartBase:
     type: int
     pivot: float
@@ -106,16 +100,17 @@ class PlusResult:
     error: str | None = None
     snapshot_observed_at: datetime | None = None
     sec_dilution: DilutedShares | None = None
+    verdict: Verdict | None = None
 
 
 @dataclass(frozen=True)
 class PlusRun:
     as_of: date
     weights_version: str
-    regime: str
+    regime: str | None
     breadth: float | None
     universe_size: int
-    liquid_count: int
+    liquid_count: int | None
     coverage_errors: list[str]
     sample: dict[str, str]
     results: list[PlusResult]
@@ -131,7 +126,7 @@ class _Stock:
     daily: pd.DataFrame
     metrics: dict
     snapshot: object
-    liquid: bool
+    eligible: bool
     period_end: date | None = None  # latest quarter behind the score
 
 
@@ -231,7 +226,7 @@ def _snapshot_metrics(snapshot, m, cfg, *, yahoo: bool):
 def _stock(
     source: Sources,
     ticker: str,
-    benchmark: pd.Series,
+    benchmark: pd.Series | None,
     session: date,
     observed: date,
     cutoff: datetime,
@@ -239,23 +234,30 @@ def _stock(
 ) -> _Stock:
     stamp = pd.Timestamp(session)
     raw = source.history(ticker).loc[:stamp]
+    if benchmark is None and stamp not in raw.index:
+        # Yahoo can publish the daily bar after the close: value the stock at the session before.
+        stamp = sessions(session - timedelta(days=10), session - timedelta(days=1))[-1]
     if stamp not in raw.index or not _is_positive(float(raw.loc[stamp, "Close"])):
-        raise DataError("No complete stock bar for the benchmark session")
-    daily = raw.reindex(benchmark.index[benchmark.index >= raw.index[0]])
-    price = float(daily["Close"].iloc[-1])
+        raise DataError("No closing price for the selected session")
+    price = float(raw.loc[stamp, "Close"])
     u = cfg["universe"]
-    m = momentum(daily, benchmark, cfg)
-    price_check = check("U-02", price, price >= u["min_price"], f"Price ≥ {u['min_price']:g} USD")
-    adv = m["adv_value"]
-    adv_check = check(
-        "U-03",
-        adv,
-        adv is not None and adv >= u["min_adv_value"],
-        f"Average daily value ≥ {u['min_adv_value']:,.0f} USD",
-    )
-    row = PlusResult(ticker, price, universe=[price_check, adv_check])
-    if any(rule.status == CriterionStatus.FAIL for rule in row.universe):
-        return _Stock(row, daily, m, None, False)
+    row = PlusResult(ticker, price)
+    daily, m = raw, {}
+    if benchmark is not None:
+        daily = raw.reindex(benchmark.index[benchmark.index >= raw.index[0]])
+        m = momentum(daily, benchmark, cfg)
+        adv = m["adv_value"]
+        row.universe = [
+            check("U-02", price, price >= u["min_price"], f"Price ≥ {u['min_price']:g} USD"),
+            check(
+                "U-03",
+                adv,
+                adv is not None and adv >= u["min_adv_value"],
+                f"Average daily value ≥ {u['min_adv_value']:,.0f} USD",
+            ),
+        ]
+        if any(rule.status == CriterionStatus.FAIL for rule in row.universe):
+            return _Stock(row, daily, m, None, False)
 
     yahoo = not source.use_sec
     snapshot = source.snapshot(ticker, observed, cutoff=cutoff)
@@ -328,8 +330,8 @@ def _stock(
         history_check,
     ]
     m.update(metrics, price=price)
-    liquid = not _has_failed(row.universe)
-    if liquid:
+    eligible = not _has_failed(row.universe)
+    if eligible:
         dilution = m["dilution_yoy"]
         if yahoo and dilution in (None, NA):
             evidence = source.diluted_shares(ticker, session, period_end)
@@ -338,7 +340,7 @@ def _stock(
                 dilution = _reported_dilution(evidence, cfg["knockout"]["max_share_dilution_yoy"])
         row.knockouts = knockouts(m | {"dilution_yoy": dilution}, cfg)
         _snapshot_metrics(snapshot, m, cfg, yahoo=yahoo)
-    return _Stock(row, daily, m, snapshot, liquid, period_end)
+    return _Stock(row, daily, m, snapshot, eligible, period_end)
 
 
 def _percentile(value, peers) -> float | None:
@@ -348,29 +350,23 @@ def _percentile(value, peers) -> float | None:
     return (sum(v < value for v in values) + 0.5 * sum(v == value for v in values)) / len(values)
 
 
-def _peer_metrics(stock: _Stock, liquid: list[_Stock], sectors: dict[str, float], cfg: dict):
+def _valuation_rank(stock: _Stock, peers: list[_Stock], cfg: dict) -> None:
     row, m = stock.row, stock.metrics
     s = cfg["scoring"]
-    peer_rows = [p for p in liquid if row.sector and p.row.sector == row.sector]
+    peer_rows = [p for p in peers if row.sector and p.row.sector == row.sector]
     minimum = s["sector_min_members"]
     if not row.sector:
-        counts = Counter(p.row.sector for p in liquid)
+        counts = Counter(p.row.sector for p in peers)
         unknown = counts.pop(None, 0) + counts.pop("", 0)
         # A missing classification could belong to any known sector or a sector of its own.
         if max(counts.values(), default=0) + unknown < minimum:
-            peer_rows = liquid
+            peer_rows = peers
     elif len(peer_rows) < minimum:
-        peer_rows = liquid
+        peer_rows = peers
     multiple = "ev_ebit" if m["ev_ebit"] not in (None, NA) else "ev_sales"
     m["valuation_percentile"] = _percentile(
         m[multiple], (peer.metrics[multiple] for peer in peer_rows)
     )
-    row.rs_percentile = m["rs_12_1_pctile"] = _percentile(
-        m["rs_12_1"], (peer.metrics["rs_12_1"] for peer in liquid)
-    )
-    if row.sector in sectors:
-        ranks_above = sum(v > sectors[row.sector] for v in sectors.values())
-        m["sector_ok"] = ranks_above < math.ceil(len(sectors) * s["sector_top_fraction"])
 
 
 def _earnings(stock: _Stock, session: date, benchmark: pd.Series, cfg: dict) -> str | None:
@@ -495,37 +491,19 @@ def run_plus(
     progress: Progress | None = None,
 ) -> PlusRun:
     observed = (now or datetime.now(NY)).astimezone(NY)
-    if progress:
-        progress("Loading iGrowth+ benchmark", 0, 0)
     last_day = observed.date()
     if observed < session_close(last_day):
         last_day -= timedelta(days=1)
-    benchmark = source.history(BENCHMARK)["Close"].loc[: pd.Timestamp(last_day)]
-    if benchmark.empty:
-        raise DataError("No completed US benchmark session")
-    session = benchmark.index[-1].date()
-    cutoff = session_close(session)
-    index_flags = _index_breadth(source, benchmark, cfg["regime"]["index_sma_days"], progress)
-    index_coverage = [
-        f"{name} data unavailable for {session}"
-        for name, above in index_flags.items()
-        if above is None
-    ]
-    breadth = (
-        None
-        if index_coverage
-        else sum(flag is True for flag in index_flags.values()) / len(index_flags)
-    )
-    # Without full breadth the S&P 500 alone can still prove RISK_OFF.
-    state = regime(benchmark, breadth, cfg)
-
-    def sample_progress() -> None:
-        if progress:
-            progress("Loading iGrowth+ sample", 0, 0)
-
+    benchmark = None
     screening = tickers is None
     sample = {}
     if screening:
+
+        def sample_progress() -> None:
+            if progress:
+                progress("Loading iGrowth+ sample", 0, 0)
+
+        session = sessions(last_day - timedelta(days=10), last_day)[-1].date()
         u = cfg["universe"]
         sample_progress()
         sample = source.sample(
@@ -536,6 +514,26 @@ def run_plus(
         )
         if not sample:
             raise DataError("The Finviz iGrowth+ sample is empty")
+    else:
+        if progress:
+            progress("Loading iGrowth+ benchmark", 0, 0)
+        benchmark = source.history(BENCHMARK)["Close"].loc[: pd.Timestamp(last_day)]
+        if benchmark.empty:
+            raise DataError("No completed US benchmark session")
+        session = benchmark.index[-1].date()
+        index_flags = _index_breadth(source, benchmark, cfg["regime"]["index_sma_days"], progress)
+        index_coverage = [
+            f"{name} data unavailable for {session}"
+            for name, above in index_flags.items()
+            if above is None
+        ]
+        breadth = (
+            None
+            if index_coverage
+            else sum(flag is True for flag in index_flags.values()) / len(index_flags)
+        )
+        state = regime(benchmark, breadth, cfg)
+    cutoff = session_close(session)
     requested = list(dict.fromkeys(tickers if tickers is not None else sample))
     coverage: list[str] = []
     stock_data: dict[str, _Stock] = {}
@@ -543,7 +541,8 @@ def run_plus(
     for i, ticker in enumerate(requested):
         if progress:
             progress(
-                f"Checking iGrowth+ data for {ticker} ({i + 1} of {len(requested)})",
+                f"Checking {'fundamentals' if screening else 'iGrowth+ data'} "
+                f"for {ticker} ({i + 1} of {len(requested)})",
                 i,
                 len(requested),
             )
@@ -559,33 +558,56 @@ def run_plus(
             if ticker in sample:
                 coverage.append(f"{ticker}: data retrieval failed")
 
-    liquid = [stock for stock in stock_data.values() if stock.liquid]
-    by_sector: dict[str, list[float]] = {}
-    if screening:
-        for stock in liquid:
-            ret = stock.metrics["sector_return"]
-            if stock.row.sector and ret is not None:
-                by_sector.setdefault(stock.row.sector, []).append(ret)
-    sector_medians = {key: median(returns) for key, returns in by_sector.items()}
-    eligible = []
-    for stock in stock_data.values():
+    peers = [stock for stock in stock_data.values() if stock.eligible]
+    eligible = [stock for stock in peers if not _has_failed(stock.row.knockouts)]
+    source_name = "sec" if source.use_sec else "yahoo"
+    if benchmark is None:
         if progress:
-            progress("Scoring and checking entry setups", len(requested), len(requested))
-        if not stock.liquid or _has_failed(stock.row.knockouts):
-            continue
-        if screening and not coverage:
-            _peer_metrics(stock, liquid, sector_medians, cfg)
+            progress("Ranking fundamental results", len(requested), len(requested))
+        for stock in eligible:
+            _valuation_rank(stock, peers, cfg)  # among the stocks with data, not the whole sample
+            stock.row.scorecard = score(
+                stock.metrics, cfg, yahoo=not source.use_sec, fundamentals_only=True
+            )
+        results = sorted(
+            rows.values(),
+            key=lambda row: (
+                row.scorecard is None,
+                -row.scorecard.score if row.scorecard else 0,
+                row.ticker,
+            ),
+        )
+        shortlist = [
+            row.ticker
+            for row in results
+            if row.scorecard and row.scorecard.tier in ("PRIMARY", "SECONDARY")
+        ][:max_results]
+        return PlusRun(
+            session,
+            cfg["scoring"]["weights_version"],
+            None,
+            None,
+            len(requested),
+            None,
+            coverage,
+            sample,
+            results,
+            shortlist,
+            cutoff,
+            source_name,
+        )
+
+    if progress:
+        progress("Scoring and checking entry setups", len(requested), len(requested))
+    for stock in eligible:
         reaction = _reaction(stock, cfg)
         if reaction is not None:
             stock.metrics["earnings_reaction"] = reaction
-        stock.row.scorecard = score(
-            stock.metrics, cfg, yahoo=not source.use_sec, peer_ranks=screening
-        )
+        stock.row.scorecard = score(stock.metrics, cfg, yahoo=not source.use_sec, peer_ranks=False)
         _prepare_entries(stock, state, session, benchmark, cfg, reaction)
-        eligible.append(stock)
     primaries = [s.row for s in eligible if s.row.scorecard.tier == "PRIMARY"]
     primary_signal = any(row.signal and not row.entry_reasons for row in primaries)
-    primary_unknown = bool(coverage) or any(
+    primary_unknown = any(
         any(code.endswith("_MISSING_DATA") for code in row.entry_reasons) for row in primaries
     )
     next_session = sessions(session + timedelta(days=1), session + timedelta(days=10))[0].date()
@@ -633,51 +655,27 @@ def run_plus(
             # ENTRY means a buy at the next opening: only a candidate can show it.
             row.timing = replace(row.timing, phase="EXPIRED" if stale else "BLOCKED")
 
-    def rank(row: PlusResult):
-        card = row.scorecard
-        return (
-            not row.candidate,
-            card.tier != "PRIMARY" if card else True,
-            -card.score if card else 0,
-            -row.rs_percentile if row.rs_percentile is not None else 1,
-            row.ticker,
-        )
-
     results = [rows[ticker] for ticker in requested]
-    shortlist = []
-    if screening:
-        results.sort(key=rank)
-        shortlist = [
-            row.ticker
-            for row in results
-            if row.scorecard and row.scorecard.tier in ("PRIMARY", "SECONDARY")
-        ][:max_results]
-    else:
-        for ticker in requested:
-            stock = stock_data.get(ticker)
-            if stock is None:
-                continue
+    window = cfg["technical"]["base"]["max_lookback_days"] * 2
+    for row in results:
+        row.verdict = Verdict.BUY if row.candidate else Verdict.NO_BUY
+        if stock := stock_data.get(row.ticker):
             base = detect_base(stock.daily, cfg)
-            row = stock.row
             if base is not None:
                 row.base = ChartBase(base.type, base.pivot, base.start, base.end)
-            window = cfg["technical"]["base"]["max_lookback_days"] * 2
-            row.bars = [
-                Bar(day.date(), float(close))
-                for day, close in stock.daily["Close"].dropna().iloc[-window:].items()
-            ]
+            row.bars = close_bars(stock.daily, window)
     return PlusRun(
         session,
         cfg["scoring"]["weights_version"],
         state,
         breadth,
         len(requested),
-        len(liquid),
-        [*coverage, *index_coverage],
-        sample,
+        len(peers),
+        index_coverage,
+        {},
         results,
-        shortlist,
+        [],
         cutoff,
-        "sec" if source.use_sec else "yahoo",
+        source_name,
         index_flags,
     )

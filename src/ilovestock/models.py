@@ -88,6 +88,12 @@ class TradePlan:
     setup_date: date | None = None  # session that supplied a dated reference entry
 
 
+@dataclass(frozen=True)
+class Bar:
+    date: date
+    close: float
+
+
 @dataclass
 class TickerAnalysis:
     ticker: str
@@ -102,3 +108,4 @@ class TickerAnalysis:
     price: float | None = None  # last close of the analyzed data
     fundamentals_date: date | None = None  # when the fundamentals were fetched
     quality: Quality | None = None  # informative, outside the criteria and the verdict
+    bars: list[Bar] = field(default_factory=list)

@@ -1,6 +1,6 @@
 import type { MouseEvent } from 'react'
 
-import type { CriterionResult, HistoryRow, Progress, Quality } from './types'
+import type { ArchivedAnalysis, CriterionResult, HistoryRow, Progress, Quality } from './types'
 
 /** Format elapsed or remaining seconds as a compact duration. */
 export function duration(seconds: number): string {
@@ -64,6 +64,15 @@ export function latestByTicker<T extends Pick<HistoryRow, 'ticker' | 'analyzed_a
   const last = new Map<string, T>()
   for (const r of rows) if (!last.has(r.ticker) || r.analyzed_at >= last.get(r.ticker)!.analyzed_at) last.set(r.ticker, r)
   return [...last.values()].sort((a, b) => b.analyzed_at.localeCompare(a.analyzed_at))
+}
+
+export function watchlistAnalyses(current: HistoryRow[], archived: ArchivedAnalysis[]) {
+  const failures = latestByTicker(archived.filter((r) => r.outcome === 'Data error'))
+  const usable = latestByTicker<HistoryRow | ArchivedAnalysis>([
+    ...current,
+    ...archived.filter((r) => r.outcome !== 'Data error'),
+  ])
+  return new Map([...failures, ...usable].map((r) => [r.ticker, r]))
 }
 
 /** Number with fixed decimals, or N/D when missing. */

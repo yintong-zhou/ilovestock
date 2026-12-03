@@ -1,23 +1,36 @@
-import { Fragment, useCallback, useEffect, useState } from 'react'
+import { Fragment, useCallback, useEffect, useRef, useState } from 'react'
 
 import { api } from '../api'
 import { Button, ColumnCaption, Message, PageHeader, Panel, RuleGroup, TableViewport, VerdictBadge } from '../components'
-import { download, fmt, groups, latestByTicker, today, toHistory, when } from '../format'
-import type { HistoryRow } from '../types'
+import { download, fmt, groups, today, toHistory, watchlistAnalyses, when } from '../format'
+import { savedStrategyLabel } from '../strategy'
+import type { Profile } from '../types'
 
 const MAX = 50 // watchlist.MAX on the server
 
-function Level({ label, value, color }: { label: string; value: number | null; color: string }) {
+function Level({ label, value, color, ceiling }: {
+  label: string
+  value: number | null
+  color: string
+  ceiling?: boolean
+}) {
   return (
-    <td role="cell" className={`py-3 pr-4 text-right ${value === null ? 'text-muted' : color}`}>
-      <ColumnCaption>{label}</ColumnCaption>{fmt(value)}
-    </td>
+    <>
+      <dt className="whitespace-nowrap text-muted">{label}</dt>
+      <dd className={`whitespace-nowrap text-right tabular-nums ${value === null ? 'text-muted' : color}`}>
+        {ceiling && value !== null && '≤ '}{fmt(value)}
+      </dd>
+    </>
   )
 }
 
-export default function Watchlist({ onApiError }: { onApiError: (e: unknown) => void }) {
+export default function Watchlist({ onApiError, defaultProfile }: {
+  onApiError: (e: unknown) => void
+  defaultProfile?: Profile
+}) {
   const [tickers, setTickers] = useState<string[] | null>(null)
-  const [latest, setLatest] = useState(new Map<string, HistoryRow>())
+  const [latest, setLatest] = useState<ReturnType<typeof watchlistAnalyses> | null>(null)
+  const historyRequest = useRef(0)
   const [busy, setBusy] = useState<string[]>([])
   const [failed, setFailed] = useState<Record<string, string>>({})
   const [error, setError] = useState('')
@@ -29,23 +42,36 @@ export default function Watchlist({ onApiError }: { onApiError: (e: unknown) => 
     },
     [onApiError],
   )
-  const loadHistory = useCallback(
-    () => api.history().then((rows) => setLatest(new Map(latestByTicker(rows).map((r) => [r.ticker, r]))), fail),
-    [fail],
-  )
+  const loadHistory = useCallback(async () => {
+    const request = ++historyRequest.current
+    try {
+      const [current, archived] = await Promise.all([api.history(), api.archivedAnalyses(true)])
+      if (request === historyRequest.current) setLatest(watchlistAnalyses(current, archived))
+    } catch (e) {
+      if (request === historyRequest.current) fail(e)
+    }
+  }, [fail])
 
   useEffect(() => {
     api.watchlist().then(setTickers, fail)
     loadHistory()
   }, [fail, loadHistory])
 
-  // Same rules and settings as the Analysis page; the new analysis lands in History like any other.
   async function refresh(ticker: string) {
+    const savedProfile = latest?.get(ticker)?.profile
+    const legacy = savedProfile === 'baseline_course'
+    const profile = legacy ? 'current' : savedProfile ?? defaultProfile
     setBusy((b) => [...b, ticker])
     setFailed((f) => ({ ...f, [ticker]: '' }))
     try {
-      const [r] = (await api.analyze([ticker], null, false, 'current')).results
-      if (r.error) setFailed((f) => ({ ...f, [ticker]: r.error! }))
+      const run = await api.analyze([ticker], null, false, profile, legacy ? { growth_basis: 'yoy' } : undefined)
+      const result = run.improved?.results[0] ?? run.results[0]
+      if (!result) throw new Error('No analysis result returned.')
+      if (result.error) {
+        const message = result.error
+        setFailed((f) => ({ ...f, [ticker]: message }))
+        return
+      }
       await loadHistory()
     } catch (e) {
       setFailed((f) => ({ ...f, [ticker]: (e as Error).message }))
@@ -64,8 +90,9 @@ export default function Watchlist({ onApiError }: { onApiError: (e: unknown) => 
     }
   }
 
-  // Tickers never analyzed have nothing saved: they are left out of the PDF.
-  const ids = (tickers ?? []).flatMap((t) => latest.get(t)?.id ?? [])
+  const savedRows = (tickers ?? []).flatMap((ticker) => latest?.get(ticker) ?? [])
+  const ids = savedRows.flatMap((row) => row.profile === 'current' ? row.id : [])
+  const hasArchived = savedRows.some((row) => row.profile !== 'current')
 
   async function pdf() {
     setError('')
@@ -80,7 +107,7 @@ export default function Watchlist({ onApiError }: { onApiError: (e: unknown) => 
   return (
     <>
       <PageHeader title="Watchlist" aside={tickers && `${tickers.length} of ${MAX}`}>
-        Stocks you might buy. Refresh runs the analysis again on the latest close and saves it in History.
+        Refresh reruns each ticker’s saved strategy using the latest available data.
       </PageHeader>
       {error && <Message kind="error">{error}</Message>}
       {tickers === null ? null : tickers.length === 0 ? (
@@ -94,22 +121,26 @@ export default function Watchlist({ onApiError }: { onApiError: (e: unknown) => 
         <Panel>
           <div className="mb-4 flex justify-end">
             <Button type="button" variant="quiet" disabled={ids.length === 0} onClick={pdf}>
-              Download PDF
+              {hasArchived ? 'Download iGrowth Picking PDF' : 'Download PDF'}
             </Button>
           </div>
           <TableViewport label="Watchlist tickers">
             <table role="table" className="reflow-table w-full text-left text-sm">
               <thead role="rowgroup" className="text-muted">
                 <tr role="row" className="border-b border-line">
-                  {['Ticker', 'Verdict', 'Fundamental', 'Technical', 'Price', 'Entry', 'Stop', 'Target', 'Last analysis'].map((column, i) => (
-                    <th key={column} role="columnheader" scope="col" className={`py-2 pr-4 font-normal ${i >= 4 && i <= 7 ? 'text-right' : ''}`}>{column}</th>
+                  {['Ticker', 'Strategy', 'Verdict', 'Evaluation', 'Technical', 'Prices (USD)', 'Last analysis'].map((column) => (
+                    <th key={column} role="columnheader" scope="col" className="py-2 pr-4 font-normal">{column}</th>
                   ))}
                   <th role="columnheader" scope="col" className="py-2 font-normal"><span className="sr-only">Actions</span></th>
                 </tr>
               </thead>
               <tbody role="rowgroup">
                 {tickers.map((t) => {
-                  const row = latest.get(t)
+                  const row = latest?.get(t)
+                  const profile = row?.profile ?? defaultProfile
+                  const evaluation = row?.profile === 'current' ? row : row?.evaluation
+                  const criteria = groups(evaluation?.criteria ?? [])
+                  const plus = row?.profile === 'improved' ? row.evaluation : undefined
                   const working = busy.includes(t)
                   return (
                     <Fragment key={t}>
@@ -117,29 +148,71 @@ export default function Watchlist({ onApiError }: { onApiError: (e: unknown) => 
                         <th role="rowheader" scope="row" className="py-3 pr-4">
                           <a href={`#history/${encodeURIComponent(t)}`} className={`font-semibold ${link}`}>{t}</a>
                         </th>
+                        <td role="cell" className="py-3 pr-4 font-semibold">
+                          <ColumnCaption>Strategy</ColumnCaption>
+                          {profile ? savedStrategyLabel(profile) : 'App default'}
+                          {!row && profile && <span className="ml-1 font-normal text-muted">(default)</span>}
+                        </td>
                         {row ? (
                           <>
-                            <td role="cell" className="py-3 pr-4"><VerdictBadge verdict={row.verdict} /></td>
                             <td role="cell" className="py-3 pr-4">
-                              <ColumnCaption>Fundamental</ColumnCaption><RuleGroup title="Fundamental" items={groups(row.criteria).fundamental} />
+                              <ColumnCaption>Verdict</ColumnCaption>
+                              {evaluation?.verdict ? <VerdictBadge verdict={evaluation.verdict} />
+                                : <span className="text-muted">{row.profile === 'current' ? 'N/D' : row.outcome}</span>}
                             </td>
                             <td role="cell" className="py-3 pr-4">
-                              <ColumnCaption>Technical</ColumnCaption><RuleGroup title="Technical" items={groups(row.criteria).technical} />
+                              <ColumnCaption>{row.profile === 'improved' ? 'Scorecard' : 'Fundamental'}</ColumnCaption>
+                              {row.profile === 'improved' ? (
+                                plus?.tier ? (
+                                  <><span className="block font-semibold">{plus.tier.replaceAll('_', ' ')}</span>
+                                    <span className="text-muted tabular-nums">{fmt(plus.score, 1)} / 100</span></>
+                                ) : plus?.exclusion ? (
+                                  <><span className="block font-semibold">Excluded</span>
+                                    <span className="text-muted">{plus.exclusion}</span></>
+                                ) : <span className="text-muted">N/D</span>
+                              ) : (
+                                criteria.fundamental.length > 0
+                                  ? <RuleGroup title="Fundamental" items={criteria.fundamental} />
+                                  : <span className="text-muted">N/D</span>
+                              )}
                             </td>
-                            <Level label="Price" value={row.price} color="text-text" />
-                            <Level label="Entry" value={row.entry} color="text-text" />
-                            <Level label="Stop" value={row.stop} color="text-fail" />
-                            <Level label="Target" value={row.target} color="text-pass" />
-                            <td role="cell" data-full className="py-3 pr-4 whitespace-nowrap text-muted">
-                              <ColumnCaption>Last analysis</ColumnCaption><time dateTime={row.analyzed_at}>{when(row.analyzed_at)}</time>
+                            <td role="cell" className="py-3 pr-4">
+                              <ColumnCaption>Technical</ColumnCaption>
+                              {row.profile === 'improved' ? (
+                                plus?.timing_phase ? (
+                                  <><span className="block font-semibold">{plus.timing_phase.replaceAll('_', ' ')} · {fmt(plus.timing_score, 0)}</span>
+                                    <span className="text-muted">{(plus.signal ?? plus.entry_reason)?.replaceAll('_', ' ')}</span></>
+                                ) : <span className="text-muted">{plus?.entry_reason?.replaceAll('_', ' ') ?? 'N/D'}</span>
+                              ) : (
+                                criteria.technical.length > 0
+                                  ? <RuleGroup title="Technical" items={criteria.technical} />
+                                  : <span className="text-muted">N/D</span>
+                              )}
+                            </td>
+                            <td role="cell" className="py-3 pr-4">
+                              <ColumnCaption>Prices (USD)</ColumnCaption>
+                              <dl className="inline-grid grid-cols-[auto_auto] gap-x-2">
+                                <Level label="Close" value={evaluation?.price ?? null} color="text-text" />
+                                <Level label={row.profile === 'improved' ? 'Open limit' : 'Entry'}
+                                  value={evaluation?.entry ?? null} color="text-text" ceiling={row.profile === 'improved'} />
+                                <Level label="Stop" value={evaluation?.stop ?? null} color="text-fail" />
+                                {row.profile !== 'improved' && <Level label="Target" value={evaluation?.target ?? null} color="text-pass" />}
+                              </dl>
+                            </td>
+                            <td role="cell" className="py-3 pr-4 text-muted">
+                              <ColumnCaption>Last analysis</ColumnCaption>
+                              <time dateTime={row.analyzed_at}>{when(row.analyzed_at)}</time>
                             </td>
                           </>
                         ) : (
-                          <td role="cell" colSpan={8} data-full className="py-3 pr-4 text-muted">No saved analysis: Refresh runs one.</td>
+                          <td role="cell" colSpan={5} data-full className="py-3 pr-4 text-muted">
+                            {latest ? 'No saved analysis. Refresh uses the default strategy.' : 'Loading saved analysis…'}
+                          </td>
                         )}
                         <td role="cell" data-full className="py-3">
                           <span className="flex flex-wrap gap-2 @min-[44rem]/table-viewport:justify-end">
-                            <Button variant="quiet" className="touch-action h-8 px-3 text-sm" disabled={working} onClick={() => refresh(t)}>
+                            <Button variant="quiet" className="touch-action h-8 px-3 text-sm" disabled={working || latest === null}
+                              aria-label={`Refresh ${t}`} onClick={() => refresh(t)}>
                               {working ? 'Refreshing…' : 'Refresh'}
                             </Button>
                             <Button variant="quiet" className="touch-action h-8 px-3 text-sm hover:border-fail hover:text-fail" disabled={working}
@@ -151,7 +224,7 @@ export default function Watchlist({ onApiError }: { onApiError: (e: unknown) => 
                       </tr>
                       {failed[t] && (
                         <tr role="row" className="border-b border-line/60">
-                          <td role="cell" colSpan={10} data-full className="pb-3 text-fail">
+                          <td role="cell" colSpan={8} data-full className="pb-3 text-fail">
                             <span role="alert">{row ? 'Refresh failed, the last saved analysis is still shown' : 'Refresh failed'}: {failed[t]}</span>
                           </td>
                         </tr>

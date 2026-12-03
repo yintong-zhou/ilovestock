@@ -288,7 +288,11 @@ def test_analyze(client):
     assert any(c["note"] == "source: Finviz" for c in hzo["fundamental"])
     assert hzo["quality"]["roic_pct"] == 0.28
     assert hzo["plan"]["shares"] >= 1
+    assert 2 <= len(hzo["bars"]) <= 130
+    assert hzo["bars"][-1]["date"] == hzo["data_date"]
+    assert hzo["bars"][-1]["close"] == pytest.approx(hzo["price"], abs=0.005)
     assert wlst["error"]  # no recorded data: reported per ticker
+    assert wlst["bars"] == []
 
 
 @pytest.mark.parametrize(
@@ -369,6 +373,21 @@ def test_archived_history_reads_legacy_analyses_and_omits_screens(client, tmp_pa
     assert [(r["profile"], r["ticker"], r["outcome"]) for r in archived] == [
         ("improved", "HZO", "Entry candidate"),
         ("baseline_course", "HZO", "NO-BUY"),
+    ]
+    save_run(
+        directory,
+        {
+            "profile": "improved",
+            "operation": "analyze",
+            "improved": {"results": [{"ticker": "ODD", "scorecard": ["not", "a", "dict"]}]},
+        },
+        datetime(2026, 10, 23),
+    )
+    archived = client.get(endpoint, params={"evaluation": True}).json()
+    assert [(r["ticker"], r["evaluation"] is None) for r in archived] == [
+        ("ODD", True),
+        ("HZO", False),
+        ("HZO", False),
     ]
 
 
@@ -592,7 +611,7 @@ def test_stop_run_is_scoped_and_discards_partial_results(
 
         def sample(self, *args, **kwargs):
             checked.append("sample")
-            return {}
+            return {"HZO": "small", "NEXT": "mid"}
 
     monkeypatch.setattr(screener, "candidates", lambda *a, **k: ["HZO", "NEXT"])
     client = unlocked(make_client(tmp_path, Picking(YahooProvider()), plus_provider=Improved()))
@@ -619,7 +638,13 @@ def test_stop_run_is_scoped_and_discards_partial_results(
 
     assert response.status_code == 409, response.text
     assert response.json() == {"detail": "Run stopped"}
-    assert checked == (["HZO"] if profile == "current" else ["^GSPC"])
+    expected_checks = {
+        ("current", "analyze"): ["HZO"],
+        ("current", "screen"): ["HZO"],
+        ("improved", "analyze"): ["^GSPC"],
+        ("improved", "screen"): ["sample", "HZO"],
+    }
+    assert checked == expected_checks[profile, route]
     assert client.get(progress_url).json() == IDLE
     assert client.get("/api/progress").json() == IDLE
     assert client.post(stop_url).status_code == 404

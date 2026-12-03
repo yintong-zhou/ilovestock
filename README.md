@@ -136,11 +136,12 @@ With the default settings, a close below the S&P 500's 200-day SMA triggers
 risk-off, even when another index is unavailable. A close above that SMA plus
 confirmation from at least one other index triggers the full regime.
 
-Analysis evaluates the requested tickers and uses the scorecard criteria that
-can be computed for each stock. It leaves out the criteria ranked against the
-Screener sample (V-01 valuation, M-01 relative strength, M-05 sector), so the
-Screener can give the same stock a different score and tier. Screener uses a
-Finviz sample for stock rankings.
+Screener filters a Finviz sample using the fundamental exclusions and ranks
+eligible stocks by growth, quality, and valuation. It compares valuation
+multiples among the sample stocks with available data.
+Analysis evaluates the requested tickers with fundamental and technical
+criteria and gives each a BUY or NO-BUY verdict. For detected setups it shows
+the reference entry, next-open entry limit, and stop.
 By default, the sample includes up to 25 US-listed companies in each of the
 small, mid, large and mega cap bands, ordered by market cap. The scorecard lists
 unavailable fields and the reasons that block an entry. Each result shows the
@@ -323,12 +324,12 @@ Open the address printed by the server, usually `http://127.0.0.1:3000`. In Wind
 
 - **PIN.** The first `ilovestock serve` asks you to set a PIN (4 to 8 digits) in the terminal, never in the browser: no other program on this computer can claim the app first. It is stored hashed in `~/.config/ilovestock/web_pin.json`, never in clear. After 5 wrong attempts, the next ones wait 30 seconds. Forgot it? Run `ilovestock pin reset`, then `ilovestock serve` again.
 - **Dashboard.** View the latest saved verdict per ticker, a ranked chart of the criteria that blocked BUY, and the criteria matrix for the 10 most recent tickers.
-- **Screener and Analysis.** Use the same core as `ilovestock screen` and `ilovestock analyze`. Choose the strategy and the growth basis for each iGrowth Picking run. Expand an iGrowth+ result with at least two daily closes to see its price chart, with the pivot and base period when available.
+- **Screener and Analysis.** Use the same core as `ilovestock screen` and `ilovestock analyze`. Choose the strategy and the growth basis for each iGrowth Picking run. In Analysis, expand a result with at least two daily closes to see its price chart. The chart shows the iGrowth Picking entry level or the iGrowth+ pivot and base period when available.
 - **History and Logs.** See the strategy used for each saved analysis. Edit or delete iGrowth Picking analyses, review archived results, or choose **Clear history** to delete all saved analyses after confirmation. Use [Logs](#error-log) to find warnings and errors.
 - **Settings and Lock.** They sit together at the bottom of the desktop sidebar and side by side on mobile. In Settings, change the PIN or configure portfolio risk, fundamental thresholds, market cap bands, and candidate limits.
 - **Portfolio.** After a purchase, choose **Record purchase** from Analysis or History, or enter the ticker directly in Portfolio. Enter the shares held and the average purchase price in USD. Positions are stored in `~/.config/ilovestock/portfolio.json` and remain available after clearing History.
 - **Progress.** While a screen or an analysis runs, the page shows a bar with the percentage and the current phase (reading the Finviz screener, checking each candidate, analyzing each ticker). The terminal shows the same bar.
-- **Watchlist.** Stocks you might buy. Add one from a result on the Analysis page or from its History page. Each row shows the latest saved analysis; **Refresh** runs the analysis again and saves it in History. The method uses end-of-day data, so during the session Refresh gives the same result as the last close. The list is `~/.config/ilovestock/watchlist.txt`, one ticker per line (max 50), so the terminal reads it too: `ilovestock analyze --watchlist ~/.config/ilovestock/watchlist.txt`.
+- **Watchlist.** Add a stock from Analysis or History. Each row shows the latest usable analysis and its strategy. iGrowth Picking shows rule checks and plan levels. iGrowth+ shows its score, tier, entry timing, and any available next-open limit and stop. **Refresh** uses the saved strategy or the app default for a new ticker. The Watchlist PDF covers iGrowth Picking analyses. The terminal can read the same ticker list with `ilovestock analyze --watchlist ~/.config/ilovestock/watchlist.txt`.
 
 > [!IMPORTANT]
 > The server listens on `127.0.0.1` only. The PIN is a lock for this computer, not real authentication: do not expose the app on a network.

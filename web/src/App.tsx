@@ -116,7 +116,7 @@ export default function App() {
             strategies={strategies} job={analysisRun} onApiError={onApiError} />
         )}
         {page === 'history' && <History ticker={arg} onApiError={onApiError} />}
-        {page === 'watchlist' && <Watchlist onApiError={onApiError} />}
+        {page === 'watchlist' && <Watchlist defaultProfile={strategies?.default_profile} onApiError={onApiError} />}
         {page === 'logs' && <Logs onApiError={onApiError} />}
         {page === 'settings' && (
           <Settings onApiError={onApiError} onSaved={() => setSettingsRevision((revision) => revision + 1)} />

@@ -285,7 +285,14 @@ def tier_for(points: int, missing: int, cfg: dict, *, maximum: int = 100) -> tup
     return round(value, 2), tier
 
 
-def score(m: dict, cfg: dict, *, yahoo: bool = False, peer_ranks: bool = True) -> Scorecard:
+def score(
+    m: dict,
+    cfg: dict,
+    *,
+    yahoo: bool = False,
+    peer_ranks: bool = True,
+    fundamentals_only: bool = False,
+) -> Scorecard:
     s = cfg["scoring"]
     weights = s["points"]
     criteria = []
@@ -424,19 +431,25 @@ def score(m: dict, cfg: dict, *, yahoo: bool = False, peer_ranks: bool = True) -
             ),
             m.get("dcf_method") or "",
         )
-    if peer_ranks:
-        level("M-01", "rs_12_1_pctile", lambda v: v >= s["rs_full"], lambda v: v >= s["rs_partial"])
-    level("M-02", "trend_template", bool)
-    level("M-03", "near_high", bool)
-    if yahoo:
-        level("M-04", "institutional_ownership", lambda v: v < s["institutional_ownership_max"])
-    else:
-        level("M-04", "institutional_ok", bool)
-    if peer_ranks:
-        level("M-05", "sector_ok", bool)
+    if not fundamentals_only:
+        if peer_ranks:
+            level(
+                "M-01",
+                "rs_12_1_pctile",
+                lambda v: v >= s["rs_full"],
+                lambda v: v >= s["rs_partial"],
+            )
+        level("M-02", "trend_template", bool)
+        level("M-03", "near_high", bool)
+        if yahoo:
+            level("M-04", "institutional_ownership", lambda v: v < s["institutional_ownership_max"])
+        else:
+            level("M-04", "institutional_ok", bool)
+        if peer_ranks:
+            level("M-05", "sector_ok", bool)
     # A bonus: a missed or absent reaction must not rank a stock below one with no recent report.
     reaction = m.get("earnings_reaction")
-    if reaction is not None and reaction.signal is not None:
+    if not fundamentals_only and reaction is not None and reaction.signal is not None:
         setup = cfg["technical"]["post_earnings"]
         add(
             "M-06",
@@ -460,6 +473,7 @@ def score(m: dict, cfg: dict, *, yahoo: bool = False, peer_ranks: bool = True) -
             ("V", "valuation"),
             ("M", "momentum"),
         )
+        if not fundamentals_only or letter != "M"
     }
     return Scorecard(value, tier, missing, blocks, criteria)
 

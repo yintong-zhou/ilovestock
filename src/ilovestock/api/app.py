@@ -601,8 +601,8 @@ def create_app(
         return history.read(history_path)
 
     @app.get("/api/history/archived", dependencies=[Depends(session)])
-    def archived_history() -> list[ArchivedAnalysis]:
-        return read_analyses(runs_path)
+    def archived_history(evaluation: bool = False) -> list[ArchivedAnalysis]:
+        return read_analyses(runs_path, evaluation=evaluation)
 
     @app.patch("/api/history/{row_id}", dependencies=[Depends(session)])
     def history_edit(row_id: str, changes: dict) -> HistoryRow:
