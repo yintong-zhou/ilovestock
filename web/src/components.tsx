@@ -2,6 +2,7 @@ import { motion, useReducedMotion } from 'motion/react'
 import { type ButtonHTMLAttributes, cloneElement, type ReactElement, type ReactNode, useEffect, useId, useState } from 'react'
 
 import { api } from './api'
+import { criterionInfo } from './criteria'
 import { fmt, progressLabels, qualityText } from './format'
 import type { CriterionResult, Progress, Quality, Running, Status, TradePlan, Verdict } from './types'
 
@@ -36,6 +37,43 @@ export function TableViewport({ label, children }: { label: string; children: Re
     <div role="region" aria-label={label} tabIndex={0} className="table-viewport">
       {children}
     </div>
+  )
+}
+
+/** An "i" button that opens a short explanation of a criterion. Shows nothing for unknown names. */
+export function InfoTip({ name, text = criterionInfo(name) }: { name: string; text?: string }) {
+  const id = useId()
+  if (!text) return null
+  return (
+    <>
+      <button type="button" popoverTarget={id} aria-label={`About ${name}`} className="info-tip"
+        onClick={(event) => {
+          event.stopPropagation() // rows that open on click must stay put
+          const tip = document.getElementById(id)
+          if (!tip) return
+          const anchor = event.currentTarget.getBoundingClientRect()
+          const { clientHeight, clientWidth } = document.documentElement
+          const width = Math.min(288, clientWidth - 16)
+          const above = anchor.top > clientHeight / 2
+          Object.assign(tip.style, {
+            width: `${width}px`,
+            left: `${Math.max(8, Math.min(anchor.left - 8, clientWidth - width - 8))}px`,
+            top: above ? 'auto' : `${anchor.bottom + 6}px`,
+            bottom: above ? `${clientHeight - anchor.top + 6}px` : 'auto',
+            maxHeight: `${(above ? anchor.top : clientHeight - anchor.bottom) - 14}px`,
+          })
+          // A fixed popover would drift away from its icon: close it on scroll.
+          const close = () => tip.hidePopover()
+          window.addEventListener('scroll', close, { capture: true, once: true })
+          window.addEventListener('resize', close, { once: true })
+        }}>
+        <span aria-hidden="true">i</span>
+      </button>
+      <div id={id} popover="auto" className="info-popover" onClick={(event) => event.stopPropagation()}>
+        <strong className="block text-text">{name}</strong>
+        {text}
+      </div>
+    </>
   )
 }
 
@@ -233,7 +271,8 @@ const cells = (items: CriterionResult[]) =>
   items.map((c) => (
     <span
       key={c.name}
-      title={`${c.name}: ${c.status}${c.value === null ? '' : ` (${c.value})`}`}
+      title={`${c.name}: ${c.status}${c.value === null ? '' : ` (${c.value})`}${criterionInfo(c.name) ? `
+${criterionInfo(c.name)}` : ''}`}
       className={`size-2 rounded-[2px] ${STATUS_FILL[c.status]}`}
     />
   ))
@@ -306,7 +345,7 @@ export function CriteriaTable({
           <tbody role="rowgroup">
             {items.map((c) => (
               <tr key={c.name} role="row" className="border-b border-line/60 align-top last:border-0">
-                <th role="rowheader" scope="row" className="py-2 pr-4 font-semibold">{c.name}</th>
+                <th role="rowheader" scope="row" className="py-2 pr-4 font-semibold">{c.name}<InfoTip name={c.name} /></th>
                 <td role="cell" className="py-2 pr-4 text-right wrap-anywhere"><ColumnCaption>Value</ColumnCaption>{c.value ?? 'N/D'}</td>
                 <td role="cell" className="py-2 pr-4 text-muted"><ColumnCaption>Threshold</ColumnCaption>{c.threshold}</td>
                 <td role="cell" className="py-2 pr-4"><StatusText status={c.status} /></td>
@@ -315,7 +354,7 @@ export function CriteriaTable({
             ))}
             {quality && (
               <tr role="row" className="align-top">
-                <th role="rowheader" scope="row" className="py-2 pr-4 font-semibold">Quality</th>
+                <th role="rowheader" scope="row" className="py-2 pr-4 font-semibold">Quality<InfoTip name="Quality" /></th>
                 <td role="cell" className="py-2 pr-4 text-right wrap-anywhere"><ColumnCaption>Value</ColumnCaption>{qualityText(quality)}</td>
                 <td role="cell" className="py-2 pr-4 text-muted"><ColumnCaption>Threshold</ColumnCaption>—</td>
                 <td role="cell" className="py-2 pr-4 font-semibold text-teal-tint">INFO</td>

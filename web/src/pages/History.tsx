@@ -2,7 +2,7 @@ import { type FormEvent, useCallback, useEffect, useState } from 'react'
 
 import AnalysisSummaryTable from '../AnalysisSummaryTable'
 import { api } from '../api'
-import { Button, CriteriaTable, Field, inputClass, Message, PageHeader, Panel, RecordPurchaseLink, RuleGroup, StatusText, TableViewport, VerdictBadge, WatchButton } from '../components'
+import { Button, CriteriaTable, Field, InfoTip, inputClass, Message, PageHeader, Panel, RecordPurchaseLink, RuleGroup, StatusText, TableViewport, VerdictBadge, WatchButton } from '../components'
 import { Dropdown } from '../Dropdown'
 import { download, fmt, groups, latestByTicker, today, toHistory, when } from '../format'
 import { savedStrategyLabel } from '../strategy'
@@ -176,7 +176,7 @@ function Changes({ cur, prev }: { cur: HistoryRow; prev: HistoryRow }) {
       : []),
     ...flips.map((c) => (
       <span key={c.name}>
-        {c.name} <StatusText status={before.get(c.name) as Status} /> → <StatusText status={c.status} />
+        {c.name}<InfoTip name={c.name} /> <StatusText status={before.get(c.name) as Status} /> → <StatusText status={c.status} />
       </span>
     )),
     ...(cur.price !== prev.price ? [<span key="p">Price {fmt(prev.price)} → {fmt(cur.price)}</span>] : []),

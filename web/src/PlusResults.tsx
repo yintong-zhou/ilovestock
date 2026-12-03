@@ -1,40 +1,10 @@
 import { useState } from 'react'
 
 import { PriceChart } from './charts/PriceChart'
-import { ColumnCaption, Message, Panel, RecordPurchaseLink, TableViewport, VerdictBadge, WatchButton } from './components'
+import { ColumnCaption, InfoTip, Message, Panel, RecordPurchaseLink, TableViewport, VerdictBadge, WatchButton } from './components'
+import { criterionInfo, ruleNames } from './criteria'
 import { fmt, pct } from './format'
 import type { PlusResult, PlusRun, Scorecard, Timing } from './types'
-
-const ruleNames: Record<string, string> = {
-  'G-01': 'Revenue growth',
-  'G-02': 'EPS growth',
-  'G-03': 'Growth acceleration',
-  'G-04': 'Estimate revisions',
-  'G-05': 'Earnings surprise',
-  'Q-01': 'Return on capital',
-  'Q-02': 'Gross margin',
-  'Q-03': 'Operating margin',
-  'Q-04': 'Cash conversion',
-  'Q-05': 'Free cash flow',
-  'Q-06': 'Share dilution',
-  'Q-07': 'Insider ownership or purchases',
-  'V-01': 'Valuation rank',
-  'V-02': 'Forward PEG',
-  'V-03': 'Rule of 40',
-  'V-04': 'Growth implied by price',
-  'M-01': 'Relative strength rank',
-  'M-02': 'Price trend',
-  'M-03': 'Near yearly high',
-  'M-04': 'Institutional ownership and purchases',
-  'M-05': 'Sector strength',
-  'M-06': 'Post-earnings price and volume',
-  'T-01': 'Market regime',
-  'T-02': 'Price trend',
-  'T-03': 'Relative strength line',
-  'T-04': 'Position against the pivot',
-  'T-05': 'Volume confirmation',
-  'T-06': 'Earnings window',
-}
 
 const phaseNotes: Record<string, string> = {
   ENTRY: 'A setup triggered at the last close.',
@@ -127,6 +97,7 @@ function CriteriaTable({ label: caption, criteria }: { label: string; criteria: 
                 <th role="rowheader" scope="row" className="py-1.5 pr-3 align-top font-semibold wrap-anywhere">
                   {ruleNames[criterion.id] ?? criterion.id}{' '}
                   <span className="font-normal whitespace-nowrap text-muted">{criterion.id}</span>
+                  <InfoTip name={ruleNames[criterion.id] ?? criterion.id} text={criterionInfo(criterion.id)} />
                 </th>
                 <td role="cell" className={`scorecard-status py-1.5 pr-3 align-top wrap-anywhere ${statusColor(criterion.status)}`}>{label(criterion.status)}</td>
                 <td role="cell" className="scorecard-points py-1.5 text-right align-top whitespace-nowrap tabular-nums">{criterion.points}/{criterion.max}</td>
@@ -211,7 +182,8 @@ function ResultDetail({ result, screening, onApiError }: {
           <ul className="list-disc space-y-1 pl-5 text-sm text-muted">
             {failed.map(({ code, status, reason, value }) => (
               <li key={code}>
-                <strong className={statusColor(status)}>{code}</strong>{' '}
+                <strong className={statusColor(status)}>{code}</strong>
+                <InfoTip name={ruleNames[code] ?? code} text={criterionInfo(code)} />{' '}
                 {reason}{value !== null && ` (${metric(value)})`}
               </li>
             ))}

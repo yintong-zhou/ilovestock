@@ -1,5 +1,6 @@
 import { motion, useReducedMotion } from 'motion/react'
 
+import { InfoTip } from '../components'
 import { buildSparklineBarSegment } from './bklitSparkline'
 
 export default function BlockerChart({ ranked, total }: { ranked: [string, number][]; total: number }) {
@@ -18,7 +19,7 @@ export default function BlockerChart({ ranked, total }: { ranked: [string, numbe
           const path = buildSparklineBarSegment(8, 10, 100 - percent, 100, 1)
           return (
             <li key={name} className="criteria-chart-row min-h-11 gap-y-1 py-2">
-              <span className="col-start-1 row-start-1 min-w-0 text-sm wrap-break-word text-secondary">{name}</span>
+              <span className="col-start-1 row-start-1 min-w-0 text-sm wrap-break-word text-secondary">{name}<InfoTip name={name} /></span>
               <div className="criteria-chart-plot h-5" aria-hidden="true">
                 <motion.div className="h-full origin-left" initial={reduceMotion ? false : { scaleX: 0 }}
                   animate={{ scaleX: 1 }} transition={reduceMotion ? { duration: 0 } : { duration: 0.36 }}>
