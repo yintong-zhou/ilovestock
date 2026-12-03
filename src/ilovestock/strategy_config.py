@@ -28,6 +28,7 @@ sec_user_agent = ""
 
 [improved.universe]
 sample_per_band = 25
+sample_prefilter = false
 adv_days = 50
 min_price = 5.0
 min_adv_value = 5000000.0
@@ -316,6 +317,8 @@ def _validate_improved(improved: dict) -> None:
         raise ConfigError("Invalid iGrowth+ universe limits")
     if improved["growth"]["mode"] not in ("yoy", "sequential_strict"):
         raise ConfigError("Invalid iGrowth+ growth mode")
+    if universe["sample_prefilter"] and improved["growth"]["mode"] != "yoy":
+        raise ConfigError("The iGrowth+ sample prefilter needs growth mode yoy")
     if improved["growth"]["sequential_min_consecutive"] < 1:
         raise ConfigError("Sequential growth needs at least one comparison")
     risk = improved["risk"]

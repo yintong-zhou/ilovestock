@@ -1,5 +1,7 @@
 import json
+import re
 from datetime import date
+from pathlib import Path
 from types import SimpleNamespace
 
 import pandas as pd
@@ -29,6 +31,70 @@ def test_sample_uses_cap_buckets_and_reuses_closed_session(tmp_path, monkeypatch
     assert PlusSources("iLoveStock dev@example.com", tmp_path).sample(2, False, session) == expected
     with pytest.raises(RuntimeError, match="network unavailable"):
         source.sample(2, True, session)
+
+
+def _growth_rules(**universe):
+    from ilovestock.strategy_config import load_strategies
+
+    rules = load_strategies(Path("does-not-exist.toml")).improved
+    rules["universe"].update(universe)
+    return rules
+
+
+CODES = "fa_salesqoq_o20,fa_epsqoq_o20,fa_roi_o10,fa_peg_u2,sh_price_o5"
+
+
+def test_sample_prefilter_is_off_by_default_and_has_its_own_cache(tmp_path, monkeypatch):
+    from ilovestock.providers.plus import PlusSources
+
+    urls = []
+
+    def rows(url):
+        urls.append(url)
+        yield url, 100
+
+    monkeypatch.setattr("ilovestock.providers.finviz.screener_rows", rows)
+    session = date(2026, 6, 9)
+    PlusSources("", tmp_path, rules=_growth_rules()).sample(1, False, session)
+    assert urls and all("fa_" not in url for url in urls)
+    urls.clear()
+    on = PlusSources("", tmp_path, rules=_growth_rules(sample_prefilter=True))
+    on.sample(1, False, session)  # the unfiltered sample of the same day must not be reused
+    assert urls and all("geo_usa,cap_" in u and f",{CODES}&" in u for u in urls)
+
+
+def test_sample_prefilter_skips_an_empty_band_only_when_filtered(tmp_path, monkeypatch):
+    from ilovestock.providers import finviz
+    from ilovestock.providers.plus import PlusSources
+
+    def rows(url):
+        if "cap_mega" in url:
+            raise finviz.FinvizError("no rows: no stock matches the filters")
+        yield "AAA", 100
+
+    monkeypatch.setattr("ilovestock.providers.finviz.screener_rows", rows)
+    session = date(2026, 6, 9)
+    on = PlusSources("", tmp_path / "on", rules=_growth_rules(sample_prefilter=True))
+    assert on.sample(1, False, session) == {"AAA": "small"}  # mega had no match: skipped
+    off = PlusSources("", tmp_path / "off", rules=_growth_rules())
+    with pytest.raises(finviz.FinvizError, match="no rows"):
+        off.sample(1, False, session)
+
+
+def test_finviz_accepts_the_sample_prefilter():
+    # Finviz silently ignores unknown codes: a code missing from the applied list is wrong
+    from ilovestock.providers.plus import sample_filters
+
+    page = Path(__file__).parent / "fixtures" / "finviz_screener_plus_prefilter.html"
+    m = re.search(
+        r'applied-filters"><span> <b>Filters:</b> (.*?)</span>',  # Finviz markup varies by page
+        page.read_text(encoding="utf-8"),
+    )
+    applied = set(m.group(1).replace("<!-- -->", " ").split())
+    extra = sample_filters(_growth_rules(sample_prefilter=True))
+    assert extra == "," + CODES
+    assert {":".join(c.rsplit("_", 1)) for c in CODES.split(",")} <= applied
+    assert {"geo:usa", "cap:small"} <= applied
 
 
 @pytest.mark.parametrize(
