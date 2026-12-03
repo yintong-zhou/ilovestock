@@ -18,6 +18,7 @@ __pycache__/
 
 # Frontend
 web/node_modules/
+/web/tsconfig.tsbuildinfo
 desktop/node_modules/
 landing/node_modules/
 desktop/python/
