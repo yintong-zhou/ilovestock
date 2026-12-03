@@ -1,8 +1,11 @@
 import { type FormEvent, useEffect, useState } from 'react'
 
+import { useTranslation } from 'react-i18next'
+
 import { ApiError, api } from '../api'
 import { Button, Field, inputClass, Message, PageHeader, Panel } from '../components'
 import { Dropdown } from '../Dropdown'
+import { LANGUAGES, setLanguage } from '../i18n'
 import type { AppConfig } from '../types'
 
 type NumKey = { [K in keyof AppConfig]: AppConfig[K] extends number ? K : never }[keyof AppConfig]
@@ -95,6 +98,7 @@ export default function Settings({ onApiError, onSaved }: {
   onApiError: (e: unknown) => void
   onSaved: () => void
 }) {
+  const { t, i18n } = useTranslation()
   const [cfg, setCfg] = useState<AppConfig | null>(null)
   const [msg, setMsg] = useState<{ kind: 'error' | 'info'; text: string } | null>(null)
 
@@ -120,9 +124,14 @@ export default function Settings({ onApiError, onSaved }: {
 
   return (
     <>
-      <PageHeader title="Settings">
-        Configure strategy defaults and network settings.
+      <PageHeader title={t('nav.settings')}>
+        {t('settings.subtitle')}
       </PageHeader>
+      <Panel title={t('settings.language')}>
+        <Field label={t('settings.language')} hint={t('settings.languageHint')}>
+          <Dropdown value={i18n.language} options={LANGUAGES} onChange={setLanguage} />
+        </Field>
+      </Panel>
       <PinForm onApiError={onApiError} />
       {cfg && (
         <form onSubmit={save}>
