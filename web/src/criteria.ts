@@ -119,7 +119,61 @@ const about: Record<string, string> = {
   'T-06': 'No quarterly report due during the earnings blackout window.',
 }
 
+// iGrowth+ columns, states and entry checks that are not criteria. Line breaks show in the popover.
+const terms: Record<string, string> = {
+  Tier: 'Score band of the scorecard. Primary is the strongest, Secondary the next, Reject is below both. Insufficient data means too many criteria are missing to judge. Excluded means a universe or exclusion rule failed, so there is no score.',
+  Score: 'Scorecard points earned out of the points evaluated, scaled to 100. Criteria without data are left out. The Screener scores only growth, quality and valuation.',
+  Signal: 'Entry setup on the last close.\nBreakout: close above the pivot, within the chase limit.\nPullback: a retest of the pivot holding.\nRestart: price moving up again after a retest.\nPost earnings: a strong gap and volume after the report, held.\nNone: no setup.',
+  'Price levels': 'Entry: the highest price at the next open that still respects the chase limit. Stop: where the setup fails. Both come from the signal.',
+  Timing: 'How ripe the last close is for an entry. Informational: it never changes the decision.\nThe score (0-100) adds six checks: market regime, trend, relative strength, distance from the pivot, volume, earnings window.\nPhase, first match wins:\nAvoid: market risk-off or price under the 200-day average.\nWait earnings: a report is due within the blackout window.\nEntry: a setup triggered at the last close.\nExtended: price above the entry zone. Wait for a pullback or a new base.\nWatch: price inside the entry zone, no setup yet.\nEarly: price below the zone, the setup is still forming.\nBlocked: a setup triggered but an entry rule stops it.\nExpired: a setup triggered but the next opening has passed.',
+  'Market regime': 'Trend of the S&P 500 and the other indexes against their moving averages.\nFull: uptrend with broad strength.\nHalf: uptrend with mixed indexes, or price on the average.\nRisk off: S&P 500 below its average, entries are blocked.',
+  'Binding limit': 'The rule that sets the number of shares, whichever allows the fewest.\nRisk: loss to the stop within the risk per trade.\nWeight: maximum share of the portfolio.\nGap: loss if the price gaps through the stop.\nLiquidity: share of the average daily traded value.',
+  'Quality score': 'Mean of two rank percentiles within these results: ROIC and the 1-year change in operating margin. 100 is the best of the group. Informational: it never changes the verdict.',
+  ROIC: 'Return on invested capital: operating profit after tax divided by the capital invested. Shows whether growth is profitable.',
+  'Op. margin Δ (1y)': 'Change in operating margin, in percentage points, between the latest quarter and the same quarter a year earlier. Positive means growth comes with efficiency.',
+
+  'Missing points': 'Points of the criteria that have no data. When too many are missing, the tier becomes Insufficient data.',
+  'Criteria evaluated': 'Points of the criteria actually scored, out of 100. The Screener does not score momentum or timing, so its total is lower.',
+  'Reference entry (USD)': 'Close of the signal day, used to size the position. The real fill is the next opening.',
+  'Max entry at open (USD)': 'Highest opening price that still respects the chase limit. Above it the purchase is skipped.',
+  'Sample composition': 'Stocks scored in this run, by market-cap band. With sample_prefilter on in strategies.toml, only stocks that pass the Finviz growth, ROI, PEG and price filters. Valuation ranks use only these stocks.',
+  Evaluation: 'The latest result of the strategy. iGrowth Picking: the fundamental rules. iGrowth+: the scorecard tier and score.',
+  Technical: 'The technical side of the latest analysis. iGrowth Picking: the technical rules. iGrowth+: the timing phase and score, then the signal or the reason there is none.',
+  Fundamental: 'The fundamental rules of iGrowth Picking: growth, ROE, institutional ownership, dividends, market cap and earnings window.',
+  Rules: 'Fundamental rules followed by technical rules. Each is PASS, FAIL or N/D when data is missing, which never counts as a pass.',
+  'Entry point': 'Where iGrowth Picking takes the entry price.\nBreakout: the last close, already above the 10-week upper band.\nPullback: a retest of the upper band.\nRestart: above the high of the last completed week.',
+  'Growth basis': 'How iGrowth Picking measures sales and EPS growth.\nQuarter over quarter: against the previous quarter, from Yahoo.\nYear over year: against the same quarter a year ago, from Finviz.',
+
+  // Entry checks of iGrowth+: why a stock is not an entry candidate.
+  REJECT: 'The scorecard is below the Secondary band.',
+  INSUFFICIENT_DATA: 'Too many scorecard criteria have no data.',
+  SECONDARY_NOT_ENABLED: 'Secondary stocks can enter only when no Primary stock has a signal, and that option is off.',
+  PRIMARY_SIGNAL_EXISTS: 'A Primary stock has an entry signal, so Secondary stocks wait.',
+  PRIMARY_SIGNAL_COVERAGE_MISSING_DATA: 'A Primary stock lacks data, so it is unknown whether Secondary stocks may enter.',
+  RISK_OFF: 'The market regime is risk-off: entries are blocked.',
+  REGIME_MISSING_DATA: 'The market regime could not be computed.',
+  RELATIVE_STRENGTH: 'The weekly relative strength line is not above its average.',
+  SMA_TREND: 'The close is not above the 200-day average.',
+  RELATIVE_STRENGTH_MISSING_DATA: 'Not enough price history for the relative strength line.',
+  SMA_TREND_MISSING_DATA: 'Not enough price history for the 200-day average.',
+  ADX_FILTER: 'The ADX trend filter is not met.',
+  ADX_FILTER_MISSING_DATA: 'Not enough price history for the ADX filter.',
+  EARNINGS_BLACKOUT: 'A quarterly report is due within the blackout window.',
+  EARNINGS_CALENDAR_MISSING_DATA: 'The earnings calendar is missing, so the next report is unknown.',
+  EARNINGS_DATE_STALE: 'The last report is too old and no next date is known.',
+  NO_ENTRY_SIGNAL: 'No breakout, pullback, restart or post-earnings setup on the last close.',
+  SIGNAL_MISSING_DATA: 'Volume data is too short or incomplete to look for a setup.',
+  SIZING_MISSING_DATA: 'Data for the position size is missing: ATR, volume, sector, market cap or the exchange rate.',
+  SKIPPED_CHASE: 'The opening price is above the entry limit: the stock would be chased.',
+  STOP_TOO_WIDE: 'The stop is farther from the entry than the allowed maximum.',
+}
+
 /** Explanation for a criterion code (iGrowth+) or name (iGrowth Picking), if one is known. */
 export function criterionInfo(key: string): string | undefined {
   return about[key] ?? about[key.replace(/ (QOQ|YOY)$/, '')]
+}
+
+/** Explanation for an iGrowth+ column, state or entry check code, if one is known. */
+export function termInfo(key: string): string | undefined {
+  return terms[key]
 }

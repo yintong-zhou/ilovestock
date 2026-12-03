@@ -118,8 +118,8 @@ function TickerList({ rows, view, onView, onPdf, onDelete }: {
                   <th className="py-2 pr-4 font-normal">Ticker</th>
                   <th scope="col" className="py-2 pr-4 font-normal">Strategy</th>
                   <th className="py-2 pr-4 font-normal">Last verdict</th>
-                  <th className="py-2 pr-4 font-normal">Fundamental</th>
-                  <th className="py-2 pr-4 font-normal">Technical</th>
+                  <th className="py-2 pr-4 font-normal">Fundamental<InfoTip name="Fundamental" /></th>
+                  <th className="py-2 pr-4 font-normal">Technical<InfoTip name="Technical" /></th>
                   <th className="py-2 pr-4 text-right font-normal">Analyses</th>
                   <th className="py-2 font-normal">Last analysis</th>
                 </tr>

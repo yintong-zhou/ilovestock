@@ -696,3 +696,22 @@ def test_earnings_reaction_waits_until_the_score_has_the_reported_quarter(
     cfg = load_strategies(tmp_path / "strategies.toml").improved
     reaction = _reaction(stock, cfg)
     assert (reaction is not None and reaction.signal is not None) == scored
+
+
+def test_screen_tie_break_ranks_roic_then_margin_change_with_roe_as_fallback():
+    from types import SimpleNamespace
+
+    from ilovestock.plus import _tie_break
+
+    def stock(ticker, **metrics):
+        return SimpleNamespace(row=SimpleNamespace(ticker=ticker), metrics=metrics)
+
+    quality = _tie_break(
+        [
+            stock("A", roe=0.10),  # Yahoo: ROE only
+            stock("B", roe=0.30),
+            stock("C", roic=0.20, operating_margin_change=0.05, roe=0.01),
+            stock("D", roic="NOT_APPLICABLE"),
+        ]
+    )
+    assert quality["C"] > quality["B"] > quality["A"] > quality["D"]

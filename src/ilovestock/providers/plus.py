@@ -19,6 +19,7 @@ from ilovestock.providers.base import HISTORY_PERIOD, DataError
 from ilovestock.providers.cache import _replace
 from ilovestock.providers.edgar import DilutedShares, EdgarProvider, Quarter
 from ilovestock.providers.yahoo import COLUMNS, MARKET_TZ, _num, drop_partial_bar, session_end
+from ilovestock.screener import GROWTH_OVER, ROE_OVER, _over
 
 logger = logging.getLogger(__name__)
 _OHLC = COLUMNS[:4]
@@ -48,7 +49,7 @@ _REVISION_DAYS = (7, 30, 60, 90)
 # Yahoo split check needs even while the latest report is about five months old.
 _YAHOO_HISTORY_MONTHS = 18
 _SEC_HISTORY_MONTHS = 24
-_SCREENER = "https://finviz.com/screener.ashx?v=111&f=geo_usa,cap_{}&o=-marketcap"
+_SCREENER = "https://finviz.com/screener.ashx?v=111&f=geo_usa,cap_{}{}&o=-marketcap"
 
 
 @dataclass(frozen=True)
@@ -353,6 +354,33 @@ def _history_months(rules: dict) -> int:
     return max(_YAHOO_HISTORY_MONTHS, (bars + 19) // 20 + 1, (t["rs_line_sma_weeks"] + 3) // 4 + 1)
 
 
+PRICE_OVER = (1, 2, 3, 4, 5, 7, 10, 15, 20, 30, 40, 50)  # sh_price_o* options on Finviz
+PEG_UNDER = (1, 2, 3)  # fa_peg_u* options on Finviz
+
+
+def _pct(x: float) -> float:
+    return round(x * 100, 6)  # 0.29 * 100 must not become 28.999...
+
+
+def sample_filters(rules: dict | None) -> str:
+    """Finviz filters of the sample ('' = off): the fundamental thresholds of the scorecard.
+
+    Loosest bucket for each, like the Picking prefilter. Finviz has no ROIC filter: ROI stands in
+    (Q-01 partial level). Not filtered: net debt/EBITDA, dilution, FCF (no Finviz equivalent).
+    """
+    if not (rules or {}).get("universe", {}).get("sample_prefilter"):
+        return ""
+    g, s, u = rules["growth"], rules["scoring"], rules["universe"]
+    found = [
+        ("fa_salesqoq_o", _over(GROWTH_OVER, _pct(g["sales_min"]))),
+        ("fa_epsqoq_o", _over(GROWTH_OVER, _pct(g["eps_min"]))),
+        ("fa_roi_o", _over(ROE_OVER, _pct(s["roic_partial"]))),
+        ("fa_peg_u", min((x for x in PEG_UNDER if x >= s["peg_partial"]), default=None)),
+        ("sh_price_o", _over(PRICE_OVER, u["min_price"])),
+    ]
+    return "".join(f",{code}{x:g}" for code, x in found if x is not None)
+
+
 class PlusSources:
     def __init__(
         self,
@@ -373,6 +401,7 @@ class PlusSources:
                     raise
                 logger.warning("iGrowth+ KO-03 fallback requires a valid SEC EDGAR contact")
         self._months = _history_months(rules) if rules is not None else _YAHOO_HISTORY_MONTHS
+        self._filters = sample_filters(rules)
 
     @property
     def use_sec(self) -> bool:
@@ -388,7 +417,9 @@ class PlusSources:
     ) -> dict[str, str]:
         """The highest-cap Finviz rows per class for the caller's current closed session."""
         bands = (["micro"] if allow_micro else []) + ["small", "mid", "large", "mega"]
-        path = self.dir / "samples" / f"{as_of}_{per_band}_{allow_micro}.json" if as_of else None
+        tag = self._filters.replace(",", "_")  # a filtered sample is another cache file
+        name = f"{as_of}_{per_band}_{allow_micro}{tag}.json"
+        path = self.dir / "samples" / name if as_of else None
         with _SAMPLE_LOCK:
             cached = _json(path) if path else {}
             if cached and all(isinstance(t, str) and b in bands for t, b in cached.items()):
@@ -397,10 +428,18 @@ class PlusSources:
             for band in bands:
                 if check_progress:
                     check_progress()
-                for ticker, _ in islice(finviz.screener_rows(_SCREENER.format(band)), per_band):
-                    if check_progress:
-                        check_progress()
-                    selected.setdefault(ticker, band)
+                url = _SCREENER.format(band, self._filters)
+                try:
+                    for ticker, _ in islice(finviz.screener_rows(url), per_band):
+                        if check_progress:
+                            check_progress()
+                        selected.setdefault(ticker, band)
+                except finviz.FinvizError as exc:
+                    # ponytail: a band with no match is normal when filtered, but Finviz raises the
+                    # same error for a changed page; an all-empty sample still fails in run_plus.
+                    if not self._filters or not str(exc).startswith("no rows"):
+                        raise
+                    logger.warning("No stock in the %s band matches the filters", band)
             if path and selected:
                 _write_json(path, selected)
             return selected

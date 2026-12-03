@@ -12,7 +12,7 @@ import pandas as pd
 
 from ilovestock.analysis import Progress, close_bars
 from ilovestock.market_calendar import NY, session_close, sessions
-from ilovestock.models import Bar, Verdict
+from ilovestock.models import Bar, Quality, Verdict
 from ilovestock.plus_score import (
     NA,
     Check,
@@ -42,6 +42,7 @@ from ilovestock.plus_signals import (
 from ilovestock.providers.base import BENCHMARK, DataError
 from ilovestock.providers.edgar import DilutedShares, Quarter, consecutive_quarters
 from ilovestock.providers.plus import Snapshot
+from ilovestock.quality import scores
 
 logger = logging.getLogger(__name__)
 _MARKET_INDEXES = {BENCHMARK: "S&P 500", "^DJI": "Dow Jones", "^IXIC": "Nasdaq Composite"}
@@ -350,6 +351,30 @@ def _percentile(value, peers) -> float | None:
     return (sum(v < value for v in values) + 0.5 * sum(v == value for v in values)) / len(values)
 
 
+def _tie_break(stocks: list[_Stock]) -> dict[str, float]:
+    """Quality of growth, as in Picking: rank percentiles of ROIC and 1-year margin change.
+
+    Yahoo data has no ROIC and no margin change: ROE stands in, like in Q-01's fallback.
+    """
+
+    def number(value):
+        return value if isinstance(value, int | float) and math.isfinite(value) else None
+
+    quality = []
+    for stock in stocks:
+        m = stock.metrics
+        roic = number(m.get("roic"))
+        quality.append(
+            Quality(
+                roic if roic is not None else number(m.get("roe")),
+                None,
+                None,
+                number(m.get("operating_margin_change")),
+            )
+        )
+    return {s.row.ticker: q for s, q in zip(stocks, scores(quality), strict=True)}
+
+
 def _valuation_rank(stock: _Stock, peers: list[_Stock], cfg: dict) -> None:
     row, m = stock.row, stock.metrics
     s = cfg["scoring"]
@@ -569,11 +594,13 @@ def run_plus(
             stock.row.scorecard = score(
                 stock.metrics, cfg, yahoo=not source.use_sec, fundamentals_only=True
             )
+        quality = _tie_break(eligible)
         results = sorted(
             rows.values(),
             key=lambda row: (
                 row.scorecard is None,
                 -row.scorecard.score if row.scorecard else 0,
+                -quality.get(row.ticker, 0),  # same score: the more profitable growth first
                 row.ticker,
             ),
         )

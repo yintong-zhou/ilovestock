@@ -53,11 +53,11 @@ function ScoreDetails({ card }: { card: Scorecard }) {
           </div>
         ))}
         <div className="flex items-baseline gap-1.5">
-          <dt className="text-muted">Missing points</dt>
+          <dt className="text-muted">Missing points<InfoTip name="Missing points" /></dt>
           <dd className="font-semibold whitespace-nowrap">{card.missing_points} pts</dd>
         </div>
         <div className="flex items-baseline gap-1.5">
-          <dt className="text-muted">Criteria evaluated</dt>
+          <dt className="text-muted">Criteria evaluated<InfoTip name="Criteria evaluated" /></dt>
           <dd className="font-semibold whitespace-nowrap">{card.criteria.reduce((sum, c) => sum + c.max, 0)} of 100 pts</dd>
         </div>
       </dl>
@@ -70,7 +70,7 @@ function TimingDetails({ timing }: { timing: Timing }) {
   return (
     <div className="min-w-0 space-y-2">
       <h3 className="font-semibold">
-        Entry timing: <span className={phaseColor(timing.phase)}>{label(timing.phase)}</span>{' '}
+        Entry timing<InfoTip name="Timing" />: <span className={phaseColor(timing.phase)}>{label(timing.phase)}</span>{' '}
         <span className="font-normal text-muted">· {fmt(timing.score, 1)}/100 · missing {timing.missing_points} pts</span>
       </h3>
       <p className="text-sm text-muted">{phaseNotes[timing.phase] ?? ''} Informational: it does not change the candidate decision.</p>
@@ -197,6 +197,7 @@ function ResultDetail({ result, screening, onApiError }: {
             {result.entry_reasons.map((reason) => (
               <li key={reason}>
                 {reason === 'SIGNAL_OPEN_ALREADY_PASSED' ? 'The scheduled opening has passed. This setup has expired.' : reason}
+                <InfoTip name={reason} />
               </li>
             ))}
           </ul>
@@ -232,7 +233,7 @@ function ResultDetail({ result, screening, onApiError }: {
               ['Position risk (EUR)', fmt(sizing.risk_eur)],
             ].map(([name, value]) => (
               <div key={name}>
-                <dt className="text-sm text-muted">{name}</dt>
+                <dt className="text-sm text-muted">{name}<InfoTip name={name} /></dt>
                 <dd>{value}</dd>
               </div>
             ))}
@@ -261,14 +262,14 @@ function ResultList({ results, screening, onApiError }: {
         <thead role="rowgroup" className="border-b border-line text-sm text-muted">
           <tr role="row">
             <th role="columnheader" scope="col" className="py-2 pr-4 font-normal">Ticker</th>
-            <th role="columnheader" scope="col" className="py-2 pr-4 font-normal">Tier</th>
-            <th role="columnheader" scope="col" className="py-2 pr-4 text-right font-normal">Score</th>
+            <th role="columnheader" scope="col" className="py-2 pr-4 font-normal">Tier<InfoTip name="Tier" /></th>
+            <th role="columnheader" scope="col" className="py-2 pr-4 text-right font-normal">Score<InfoTip name="Score" /></th>
             {!screening && (
               <>
                 <th role="columnheader" scope="col" className="py-2 pr-4 font-normal">Verdict</th>
-                <th role="columnheader" scope="col" className="py-2 pr-4 font-normal">Price levels (USD)</th>
-                <th role="columnheader" scope="col" className="py-2 pr-4 font-normal">Signal</th>
-                <th role="columnheader" scope="col" className="py-2 font-normal">Timing</th>
+                <th role="columnheader" scope="col" className="py-2 pr-4 font-normal">Price levels (USD)<InfoTip name="Price levels" /></th>
+                <th role="columnheader" scope="col" className="py-2 pr-4 font-normal">Signal<InfoTip name="Signal" /></th>
+                <th role="columnheader" scope="col" className="py-2 font-normal">Timing<InfoTip name="Timing" /></th>
               </>
             )}
           </tr>
@@ -358,7 +359,7 @@ export function PlusResults({
       ) : (
         <dl className="mb-4 flex flex-wrap gap-x-8 gap-y-2">
           <div>
-            <dt className="text-sm text-muted">Market regime</dt>
+            <dt className="text-sm text-muted">Market regime<InfoTip name="Market regime" /></dt>
             <dd className="font-semibold">{run.regime ? label(run.regime) : 'N/D'}</dd>
           </div>
           <div>
@@ -388,7 +389,7 @@ export function PlusResults({
       {sample.length > 0 && (
         <details className="mb-5 text-sm">
           <summary className="cursor-pointer rounded-sm py-2 font-semibold text-teal-tint">Sample composition</summary>
-          <p className="max-w-[65ch] text-muted">Relative valuation uses eligible stocks from this Finviz sample.</p>
+          <p className="max-w-[65ch] text-muted">Relative valuation uses eligible stocks from this Finviz sample.<InfoTip name="Sample composition" /></p>
           <ul className="my-2 grid gap-x-4 gap-y-1 sm:grid-cols-3 md:grid-cols-4">
             {sample.map(([ticker, band]) => (
               <li key={ticker}>{ticker} <span className="text-muted">{band}</span></li>

@@ -7,6 +7,7 @@ import {
   ColumnCaption,
   CriteriaTable,
   Field,
+  InfoTip,
   inputClass,
   JobProgress,
   Message,
@@ -167,11 +168,7 @@ export default function Analysis({
                 <tr role="row" className="border-b border-line">
                   {cols.map((h, i) => (
                     <th key={h} role="columnheader" scope="col" className={`py-3 pr-4 font-normal last:pr-0 ${i >= 3 ? 'text-right' : ''}`}>
-                      {h === 'Rules' ? (
-                        <span title="Fundamental rules followed by technical rules">Rules</span>
-                      ) : (
-                        h
-                      )}
+                      {h}<InfoTip name={h} />
                     </th>
                   ))}
                 </tr>

@@ -23,6 +23,8 @@ def test_default_and_explicit_profiles(tmp_path):
         "[improved.risk]\nrisk_per_trade = 0.20",
         "[improved.scoring]\nunknown = 3",
         "[improved.scoring.reverse_dcf]\nterminal_growth = 0.20",
+        "[improved.universe]\nsample_prefilter = true\n"
+        '[improved.growth]\nmode = "sequential_strict"',
     ],
 )
 def test_invalid_strategy_configuration(tmp_path, override):

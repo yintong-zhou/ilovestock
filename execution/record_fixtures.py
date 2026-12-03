@@ -3,6 +3,7 @@
 Hits the network: run only on purpose, then commit the files in tests/fixtures/.
 Usage: python execution/record_fixtures.py [TICKER] [FINVIZ_SCREENER_URL]
        python execution/record_fixtures.py --screen   # first page of `ilovestock screen`'s URL
+       python execution/record_fixtures.py --plus-sample   # iGrowth+ sample URL, prefilter on
 """
 
 import json
@@ -50,7 +51,24 @@ def record_screen() -> None:
     print(url)
 
 
+def record_plus_sample() -> None:
+    """iGrowth+ sample page with the fundamental prefilter: Finviz must list it as applied."""
+    from ilovestock.providers.plus import _SCREENER, sample_filters
+    from ilovestock.strategy_config import load_strategies
+
+    rules = load_strategies(Path("does-not-exist.toml")).improved
+    rules["universe"]["sample_prefilter"] = True
+    url = _SCREENER.format("small", sample_filters(rules))
+    resp = requests.get(url, params={"r": 1}, headers={"User-Agent": UA}, timeout=30)
+    resp.raise_for_status()
+    (OUT / "finviz_screener_plus_prefilter.html").write_text(resp.text, encoding="utf-8")
+    print(url)
+
+
 if __name__ == "__main__":
+    if sys.argv[1:] == ["--plus-sample"]:
+        record_plus_sample()
+        sys.exit()
     if sys.argv[1:] == ["--screen"]:
         record_screen()
         sys.exit()
