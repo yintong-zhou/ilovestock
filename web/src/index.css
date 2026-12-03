@@ -133,7 +133,7 @@
 
   .info-popover {
     @apply fixed inset-auto m-0 overflow-y-auto overscroll-contain rounded-md border border-line bg-panel p-3
-      text-left text-sm leading-5 font-normal whitespace-normal text-secondary shadow-xl;
+      text-left text-sm leading-5 font-normal whitespace-pre-line text-secondary shadow-xl;
   }
 
   .dropdown-list {

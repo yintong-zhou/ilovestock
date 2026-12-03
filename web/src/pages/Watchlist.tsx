@@ -1,7 +1,7 @@
 import { Fragment, useCallback, useEffect, useRef, useState } from 'react'
 
 import { api } from '../api'
-import { Button, ColumnCaption, Message, PageHeader, Panel, RuleGroup, TableViewport, VerdictBadge } from '../components'
+import { Button, ColumnCaption, InfoTip, Message, PageHeader, Panel, RuleGroup, TableViewport, VerdictBadge } from '../components'
 import { download, fmt, groups, today, toHistory, watchlistAnalyses, when } from '../format'
 import { savedStrategyLabel } from '../strategy'
 import type { Profile } from '../types'
@@ -129,7 +129,7 @@ export default function Watchlist({ onApiError, defaultProfile }: {
               <thead role="rowgroup" className="text-muted">
                 <tr role="row" className="border-b border-line">
                   {['Ticker', 'Strategy', 'Verdict', 'Evaluation', 'Technical', 'Prices (USD)', 'Last analysis'].map((column) => (
-                    <th key={column} role="columnheader" scope="col" className="py-2 pr-4 font-normal">{column}</th>
+                    <th key={column} role="columnheader" scope="col" className="py-2 pr-4 font-normal">{column}<InfoTip name={column} /></th>
                   ))}
                   <th role="columnheader" scope="col" className="py-2 font-normal"><span className="sr-only">Actions</span></th>
                 </tr>

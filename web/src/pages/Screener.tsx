@@ -1,7 +1,7 @@
 import { type FormEvent, useState } from 'react'
 
 import { api } from '../api'
-import { Button, ColumnCaption, Field, inputClass, JobProgress, Message, PageHeader, Panel, TableViewport } from '../components'
+import { Button, ColumnCaption, Field, InfoTip, inputClass, JobProgress, Message, PageHeader, Panel, TableViewport } from '../components'
 import { download, pct, points, rowClick } from '../format'
 import { PlusResults } from '../PlusResults'
 import { analysisHash, growthBasisLabels, profileLabels } from '../strategy'
@@ -135,7 +135,7 @@ export default function Screener({
                   <tr role="row" className="border-b border-line">
                     {cols.map((h, i) => (
                       <th key={h} role="columnheader" scope="col" className={`py-3 pr-4 font-normal last:pr-0 ${i >= 3 ? 'text-right' : ''}`}>
-                        {h}
+                        {h}<InfoTip name={h} />
                       </th>
                     ))}
                   </tr>

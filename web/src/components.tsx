@@ -2,7 +2,7 @@ import { motion, useReducedMotion } from 'motion/react'
 import { type ButtonHTMLAttributes, cloneElement, type ReactElement, type ReactNode, useEffect, useId, useState } from 'react'
 
 import { api } from './api'
-import { criterionInfo } from './criteria'
+import { criterionInfo, termInfo } from './criteria'
 import { fmt, progressLabels, qualityText } from './format'
 import type { CriterionResult, Progress, Quality, Running, Status, TradePlan, Verdict } from './types'
 
@@ -40,8 +40,8 @@ export function TableViewport({ label, children }: { label: string; children: Re
   )
 }
 
-/** An "i" button that opens a short explanation of a criterion. Shows nothing for unknown names. */
-export function InfoTip({ name, text = criterionInfo(name) }: { name: string; text?: string }) {
+/** An "i" button that opens a short explanation of a criterion or term. Shows nothing for unknown names. */
+export function InfoTip({ name, text = criterionInfo(name) ?? termInfo(name) }: { name: string; text?: string }) {
   const id = useId()
   if (!text) return null
   return (
@@ -153,7 +153,14 @@ export function Field({ label, hint, children }: {
   const descriptionId = hint ? `${fieldId}-hint` : undefined
   return (
     <div className="form-field">
-      <label htmlFor={id} className="text-sm leading-5 font-semibold">{label}</label>
+      {termInfo(label) ? (
+        <div className="flex items-center gap-1">
+          <label htmlFor={id} className="text-sm leading-5 font-semibold">{label}</label>
+          <InfoTip name={label} />
+        </div>
+      ) : (
+        <label htmlFor={id} className="text-sm leading-5 font-semibold">{label}</label>
+      )}
       {cloneElement(children, { id, 'aria-describedby': descriptionId ?? children.props['aria-describedby'] })}
       {hint && <span id={descriptionId} className="text-sm leading-5 text-muted">{hint}</span>}
     </div>
