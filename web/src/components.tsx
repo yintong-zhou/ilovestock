@@ -96,6 +96,15 @@ export function WatchButton({ ticker, onApiError }: { ticker: string; onApiError
   )
 }
 
+export function RecordPurchaseLink({ ticker }: { ticker: string }) {
+  return (
+    <a className="touch-action inline-flex min-h-9 items-center rounded-sm border border-line px-3 text-sm font-semibold text-text hover:border-muted hover:bg-surface-hover"
+      href={`#portfolio/${encodeURIComponent(ticker)}`}>
+      Record purchase
+    </a>
+  )
+}
+
 export function Field({ label, hint, children }: {
   label: string
   hint?: string

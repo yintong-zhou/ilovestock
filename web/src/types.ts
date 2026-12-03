@@ -257,6 +257,12 @@ export interface ArchivedAnalysis extends Pick<HistoryRow, 'id' | 'ticker' | 'an
 
 export type HistoryEdit = Partial<Pick<HistoryRow, 'verdict' | 'price' | 'entry' | 'stop' | 'target' | 'shares' | 'note'>>
 
+export interface PortfolioPosition {
+  ticker: string
+  shares: number
+  average_price: number
+}
+
 export interface PinStatus {
   configured: boolean
   unlocked: boolean

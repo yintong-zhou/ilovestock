@@ -385,6 +385,78 @@ def test_history_bulk_delete(client):
     assert client.post("/api/history/delete", json={"ids": []}).status_code == 422
 
 
+def test_portfolio_records_only_explicitly_saved_positions(client, tmp_path):
+    endpoint = "/api/portfolio"
+    purchase = {"ticker": " hzo ", "shares": 2.5, "average_price": 24.50}
+    assert client.get(endpoint).status_code == 401
+    assert client.post(endpoint, json=purchase).status_code == 401
+    unlocked(client)
+    client.post("/api/analyze", json={"tickers": ["HZO"]}).raise_for_status()
+    assert client.get(endpoint).json() == []
+    assert client.post(endpoint, json={**purchase, "shares": 0}).status_code == 422
+    assert client.post(endpoint, json={**purchase, "average_price": True}).status_code == 422
+
+    created = client.post(endpoint, json=purchase)
+    assert created.status_code == 201
+    assert created.json() == [{**purchase, "ticker": "HZO"}]
+    assert client.post(endpoint, json={**purchase, "shares": 9}).status_code == 409
+    client.post("/api/analyze", json={"tickers": ["HZO"]}).raise_for_status()
+    assert client.get(endpoint).json() == created.json()
+
+    reopened = unlocked(make_client(tmp_path))
+    assert reopened.get(endpoint).json() == created.json()
+    assert (
+        reopened.put(f"{endpoint}/OTHER", json={"shares": 3, "average_price": 25}).status_code
+        == 404
+    )
+    updated = reopened.put(f"{endpoint}/hzo", json={"shares": 3, "average_price": 25})
+    assert updated.json() == [{"ticker": "HZO", "shares": 3, "average_price": 25}]
+    assert reopened.delete(f"{endpoint}/HZO").json() == []
+
+
+def test_clear_history_removes_csv_and_archived_analyses_only(client, tmp_path):
+    endpoint = "/api/history/clear"
+    assert client.post(endpoint).status_code == 401
+    unlocked(client)
+    client.post("/api/analyze", json={"tickers": ["HZO"]}).raise_for_status()
+    client.post(
+        "/api/portfolio", json={"ticker": "HZO", "shares": 2, "average_price": 24}
+    ).raise_for_status()
+    client.put("/api/watchlist/HZO").raise_for_status()
+    directory = tmp_path / "strategy-runs"
+    now = datetime(2026, 12, 2)
+    analysis = save_run(
+        directory,
+        {
+            "profile": "improved",
+            "operation": "analyze",
+            "improved": {
+                "results": [{"ticker": "HZO"}, {"ticker": "ABC"}],
+            },
+        },
+        now,
+    )
+    legacy = save_run(
+        directory,
+        {"profile": "baseline_course", "data_date": "2026-12-01", "results": [{"ticker": "HZO"}]},
+        now,
+    )
+    screen = save_run(directory, {"profile": "improved", "operation": "screen"}, now)
+    assert len(client.get("/api/history/archived").json()) == 3
+
+    assert client.post(endpoint).status_code == 204
+    assert client.get("/api/history").json() == []
+    assert client.get("/api/history/archived").json() == []
+    assert not analysis.exists() and not legacy.exists() and screen.exists()
+    assert client.get("/api/portfolio").json() == [
+        {"ticker": "HZO", "shares": 2, "average_price": 24}
+    ]
+    assert client.get("/api/watchlist").json() == ["HZO"]
+    assert client.post(endpoint).status_code == 204
+    client.post("/api/analyze", json={"tickers": ["HZO"]}).raise_for_status()
+    assert len(client.get("/api/history").json()) == 1
+
+
 def test_history_pdf(client):
     body = {"title": "History", "ids": ["x"]}
     assert client.post("/api/history/pdf", json=body).status_code == 401  # locked

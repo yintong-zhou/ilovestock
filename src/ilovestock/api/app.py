@@ -22,7 +22,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, PrivateAttr
 
 from ilovestock import config as cfgmod
-from ilovestock import errorlog, history, inputs, pdf, screener, watchlist
+from ilovestock import errorlog, history, inputs, pdf, portfolio, screener, watchlist
 from ilovestock.analysis import Progress, analyze_many
 from ilovestock.api.pin import PinError, PinStore, Sessions, Throttle
 from ilovestock.eta import estimate_eta
@@ -34,7 +34,7 @@ from ilovestock.providers.base import MarketDataProvider
 from ilovestock.providers.cache import DEFAULT_CACHE_DIR, CachedProvider
 from ilovestock.providers.yahoo import YahooProvider
 from ilovestock.strategy_config import LABELS, Profile, StrategySettings, load_strategies
-from ilovestock.strategy_runs import ArchivedAnalysis, read_analyses, save_run
+from ilovestock.strategy_runs import ArchivedAnalysis, clear_analyses, read_analyses, save_run
 
 COOKIE = "ilovestock_session"
 WEB_DIST = Path(__file__).resolve().parents[1] / "static"  # built by `npm run build` in web/
@@ -176,6 +176,15 @@ class DeleteIn(BaseModel):
     ids: list[str] = Field(min_length=1)  # the analyses ticked on the page; MAX_BODY: ~4,000 ids
 
 
+class PositionSizeIn(BaseModel):
+    shares: float = Field(strict=True, gt=0, allow_inf_nan=False)
+    average_price: float = Field(strict=True, gt=0, allow_inf_nan=False)
+
+
+class PositionIn(PositionSizeIn):
+    ticker: str
+
+
 class PdfIn(BaseModel):
     title: Literal["History", "Watchlist"]
     ids: list[str] = Field(min_length=1, max_length=1000)  # the analyses shown on the page
@@ -261,6 +270,7 @@ def create_app(
     sessions, throttle = Sessions(), Throttle()
     provider = provider or CachedProvider(finviz.FinvizProvider(YahooProvider()))
     cfg_path = config_path or cfgmod.CONFIG_PATH
+    portfolio_path = cfg_path.with_name("portfolio.json")
     log_file = log_path or errorlog.LOG_PATH
     # ponytail: one slot per kind; two analyses at once (two tabs) show the latest step of either
     running: dict[JobKind, ProgressOut | None] = {"screen": None, "analyze": None}
@@ -621,6 +631,15 @@ def create_app(
         except KeyError as e:
             raise HTTPException(404, "Analysis not found in the history: reload the page") from e
 
+    @app.post("/api/history/clear", status_code=204, dependencies=[Depends(session)])
+    def history_clear() -> None:
+        try:
+            history.clear(history_path)
+            clear_analyses(runs_path)
+        except (OSError, history.HistoryError) as e:
+            logger.warning("Could not clear the analysis history", exc_info=True)
+            raise HTTPException(409, "Could not clear all saved analyses. Reload and retry.") from e
+
     @app.post("/api/history/pdf", dependencies=[Depends(session)])
     def history_pdf(body: PdfIn) -> Response:
         if len(set(body.ids)) < len(body.ids):
@@ -630,6 +649,37 @@ def create_app(
             raise HTTPException(404, f"Not in the history, reload the page: {', '.join(missing)}")
         rows = [by_id[i] for i in body.ids]
         return Response(pdf.render(rows, body.title, datetime.now()), media_type="application/pdf")
+
+    @app.get("/api/portfolio", dependencies=[Depends(session)])
+    def portfolio_read() -> list[portfolio.Position]:
+        return portfolio.read(portfolio_path)
+
+    @app.post("/api/portfolio", status_code=201, dependencies=[Depends(session)])
+    def portfolio_add(body: PositionIn) -> list[portfolio.Position]:
+        try:
+            return portfolio.save(portfolio_path, portfolio.Position(**body.model_dump()))
+        except portfolio.PositionExists as e:
+            raise HTTPException(409, str(e)) from e
+        except ValueError as e:
+            raise HTTPException(422, str(e)) from e
+
+    @app.put("/api/portfolio/{ticker}", dependencies=[Depends(session)])
+    def portfolio_edit(ticker: str, body: PositionSizeIn) -> list[portfolio.Position]:
+        try:
+            return portfolio.save(
+                portfolio_path, portfolio.Position(ticker, **body.model_dump()), edit=True
+            )
+        except KeyError as e:
+            raise HTTPException(404, "Position no longer in the portfolio") from e
+        except ValueError as e:
+            raise HTTPException(422, str(e)) from e
+
+    @app.delete("/api/portfolio/{ticker}", dependencies=[Depends(session)])
+    def portfolio_remove(ticker: str) -> list[portfolio.Position]:
+        try:
+            return portfolio.remove(portfolio_path, ticker)
+        except ValueError as e:
+            raise HTTPException(422, str(e)) from e
 
     # Each route returns the whole list: the page shows exactly what is on disk.
     @app.get("/api/watchlist", dependencies=[Depends(session)])

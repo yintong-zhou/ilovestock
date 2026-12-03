@@ -23,26 +23,42 @@ class ArchivedAnalysis:
     outcome: str
 
 
-def read_analyses(directory: Path) -> list[ArchivedAnalysis]:
-    """Read the recorded strategy for each ticker in analysis snapshots."""
-    analyses = []
+def _analysis_snapshots(directory: Path, *, clearing: bool = False):
     for path in directory.glob("*.json"):
         try:
             run = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
+        except FileNotFoundError:  # an analysis may be cleared while the list is loading
+            continue
+        except OSError:
+            if clearing:
+                raise
+            logger.warning("Could not open strategy snapshot %s", path, exc_info=True)
+            continue
+        except ValueError:
             logger.warning("Could not read strategy snapshot %s", path, exc_info=True)
             continue
         if not isinstance(run, dict):
             continue
         # Older web snapshots used data_date for analysis and screened_on for screens.
-        operation = run.get("operation", "analyze" if "data_date" in run else None)
-        profile = run.get("profile")
+        operation = run.get("operation")
+        if operation is None and "data_date" in run and "screened_on" not in run:
+            operation = "analyze"
+        if operation == "analyze" and run.get("profile") in (Profile.BASELINE, Profile.IMPROVED):
+            yield path, run
+
+
+def clear_analyses(directory: Path) -> None:
+    for path, _ in _analysis_snapshots(directory, clearing=True):
+        path.unlink(missing_ok=True)
+
+
+def read_analyses(directory: Path) -> list[ArchivedAnalysis]:
+    """Read the recorded strategy for each ticker in analysis snapshots."""
+    analyses = []
+    for path, run in _analysis_snapshots(directory):
+        profile = run["profile"]
         analyzed_at = run.get("generated_at")
-        if (
-            operation != "analyze"
-            or profile not in (Profile.BASELINE, Profile.IMPROVED)
-            or not isinstance(analyzed_at, str)
-        ):
+        if not isinstance(analyzed_at, str):
             continue
         payload = run.get("improved") if profile == Profile.IMPROVED else run
         results = payload.get("results") if isinstance(payload, dict) else None

@@ -2,7 +2,7 @@ import { type FormEvent, useCallback, useEffect, useState } from 'react'
 
 import AnalysisSummaryTable from '../AnalysisSummaryTable'
 import { api } from '../api'
-import { Button, CriteriaTable, Field, inputClass, Message, PageHeader, Panel, RuleGroup, StatusText, TableViewport, VerdictBadge, WatchButton } from '../components'
+import { Button, CriteriaTable, Field, inputClass, Message, PageHeader, Panel, RecordPurchaseLink, RuleGroup, StatusText, TableViewport, VerdictBadge, WatchButton } from '../components'
 import { Dropdown } from '../Dropdown'
 import { download, fmt, groups, latestByTicker, today, toHistory, when } from '../format'
 import { savedStrategyLabel } from '../strategy'
@@ -316,9 +316,11 @@ export default function History({ ticker, onApiError }: { ticker: string; onApiE
   const [rows, setRows] = useState<HistoryRow[] | null>(null)
   const [archived, setArchived] = useState<ArchivedAnalysis[]>([])
   const [error, setError] = useState('')
+  const [clearing, setClearing] = useState(false)
+  const [cleared, setCleared] = useState(false)
   const [view, setView] = useState<View>({ filter: 'All tickers', size: PAGE_SIZES[0], page: 0 })
 
-  const load = useCallback(() => {
+  const load = useCallback(() =>
     Promise.all([api.history(), api.archivedAnalyses()]).then(
       ([history, archive]) => {
         setRows(history)
@@ -328,10 +330,9 @@ export default function History({ ticker, onApiError }: { ticker: string; onApiE
         setError(e.message)
         onApiError(e)
       },
-    )
-  }, [onApiError])
+    ), [onApiError])
 
-  useEffect(load, [load])
+  useEffect(() => { void load() }, [load])
 
   async function pdf(ids: string[]) {
     setError('')
@@ -347,11 +348,29 @@ export default function History({ ticker, onApiError }: { ticker: string; onApiE
     setError('')
     try {
       await action()
-      load()
+      await load()
     } catch (err) {
       setError((err as Error).message)
       onApiError(err)
       throw err // the edit form shows it next to the fields
+    }
+  }
+
+  async function clearHistory() {
+    if (!window.confirm('Permanently delete all saved analyses, including archived analyses?')) return
+    setClearing(true)
+    setCleared(false)
+    try {
+      await act(async () => {
+        await api.clearHistory()
+        setRows([])
+        setArchived([])
+      })
+      setCleared(true)
+    } catch {
+      await load()
+    } finally {
+      setClearing(false)
     }
   }
 
@@ -360,17 +379,25 @@ export default function History({ ticker, onApiError }: { ticker: string; onApiE
 
   return (
     <>
-      <PageHeader title={ticker ? `History: ${ticker}` : 'History'} aside={ticker && (
-        <span className="flex items-center gap-4">
+      <PageHeader title={ticker ? `History: ${ticker}` : 'History'} aside={ticker ? (
+        <span className="flex flex-wrap items-center gap-3">
           <WatchButton ticker={ticker} onApiError={onApiError} />
+          {(list.length > 0 || archivedRows.length > 0) && <RecordPurchaseLink ticker={ticker} />}
           <a href="#history" className="text-teal-tint hover:underline">← All tickers</a>
         </span>
+      ) : (
+        <Button type="button" variant="quiet" className="touch-action hover:border-fail hover:text-fail"
+          disabled={clearing || rows === null || (rows.length === 0 && archived.length === 0)}
+          onClick={() => { void clearHistory() }}>
+          {clearing ? 'Clearing history…' : 'Clear history'}
+        </Button>
       )}>
         {ticker
           ? 'See which strategies analyzed this ticker and review the saved results.'
           : 'Review saved analyses from the web app and terminal. Open a ticker to see its past results and strategies.'}
       </PageHeader>
       {error && <Message kind="error">{error}</Message>}
+      {cleared && !ticker && <Message kind="info">Analysis history cleared.</Message>}
       {rows === null && !error && <p role="status" className="text-muted">Loading saved analyses…</p>}
       {rows && (ticker ? list.length === 0 : rows.length === 0) && archivedRows.length === 0 && (
         <Panel>

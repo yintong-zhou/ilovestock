@@ -106,7 +106,7 @@ export default function App() {
           <Message kind="error">Could not load strategy settings. {strategyError}</Message>
         )}
         {page === 'dashboard' && <Dashboard onApiError={onApiError} />}
-        {page === 'portfolio' && <Portfolio onApiError={onApiError} />}
+        {page === 'portfolio' && <Portfolio key={arg} initialTicker={arg} onApiError={onApiError} />}
         {page === 'screener' && (
           <Screener job={screenRun} strategies={strategies} />
         )}

@@ -1,4 +1,4 @@
-import type { AnalyzeOut, AppConfig, ArchivedAnalysis, HistoryEdit, HistoryRow, LogOut, PinStatus, Profile, RunMethodOverrides, Running, ScreenOut, Strategies } from './types'
+import type { AnalyzeOut, AppConfig, ArchivedAnalysis, HistoryEdit, HistoryRow, LogOut, PinStatus, PortfolioPosition, Profile, RunMethodOverrides, Running, ScreenOut, Strategies } from './types'
 
 export class ApiError extends Error {
   status: number
@@ -52,8 +52,15 @@ export const api = {
   deleteTickerHistory: (ticker: string) =>
     request<void>('DELETE', `/api/history?ticker=${encodeURIComponent(ticker)}`),
   deleteHistoryMany: (ids: string[]) => request<void>('POST', '/api/history/delete', { ids }),
+  clearHistory: () => request<void>('POST', '/api/history/clear'),
   historyPdf: (title: 'History' | 'Watchlist', ids: string[]) =>
     send('POST', '/api/history/pdf', { title, ids }).then((r) => r.blob()),
+  portfolio: () => request<PortfolioPosition[]>('GET', '/api/portfolio'),
+  recordPurchase: (position: PortfolioPosition) => request<PortfolioPosition[]>('POST', '/api/portfolio', position),
+  editPosition: ({ ticker, ...size }: PortfolioPosition) =>
+    request<PortfolioPosition[]>('PUT', `/api/portfolio/${encodeURIComponent(ticker)}`, size),
+  removePosition: (ticker: string) =>
+    request<PortfolioPosition[]>('DELETE', `/api/portfolio/${encodeURIComponent(ticker)}`),
   progress: (runId?: string) => request<Running>('GET', runId ? `/api/progress?run_id=${encodeURIComponent(runId)}` : '/api/progress'),
   stopRun: (id: string) => request<void>('POST', `/api/progress/${encodeURIComponent(id)}/stop`),
   log: () => request<LogOut>('GET', '/api/log'),

@@ -42,7 +42,7 @@ class HistoryError(ValueError):
 
 
 @contextmanager
-def _locked(path: Path):
+def _locked(path: Path, *, label: str = "history"):
     """Exclusive across threads and processes: CLI and web app share the same CSV."""
     lock = path.with_name(path.name + ".lock")
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -60,7 +60,7 @@ def _locked(path: Path):
                 except FileNotFoundError:
                     continue
                 if time.monotonic() > deadline:
-                    raise HistoryError("history is busy (another ilovestock run): retry") from None
+                    raise HistoryError(f"{label} is busy (another ilovestock run): retry") from None
                 time.sleep(0.05)
         try:
             yield
@@ -196,3 +196,10 @@ def delete(path: Path | None = None, ids: list[str] | None = None, ticker: str |
         keep = [r for r in rows if r["id"] not in drop and r["ticker"] != ticker]
         _write(keep, path)
     return len(rows) - len(keep)
+
+
+def clear(path: Path | None = None) -> None:
+    path = path or HISTORY_PATH
+    with _locked(path):
+        if path.exists():
+            _write([], path)

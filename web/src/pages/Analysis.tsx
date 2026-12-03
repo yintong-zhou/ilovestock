@@ -12,6 +12,7 @@ import {
   PageHeader,
   Panel,
   PlanDetails,
+  RecordPurchaseLink,
   RuleLegend,
   RuleMatrix,
   TableViewport,
@@ -38,8 +39,9 @@ function Detail({ r, onApiError }: { r: TickerAnalysis; onApiError: (e: unknown)
         <span className="text-sm text-muted">
           Prices as of {r.data_date ?? 'N/D'}, fundamentals as of {r.fundamentals_date ?? 'N/D'}
         </span>
-        <span className="ml-auto">
+        <span className="ml-auto flex flex-wrap items-center gap-2">
           <WatchButton ticker={r.ticker} onApiError={onApiError} />
+          {!r.error && <RecordPurchaseLink ticker={r.ticker} />}
         </span>
       </div>
       {r.error ? (

@@ -2,7 +2,7 @@ import { motion, useReducedMotion } from 'motion/react'
 import { useState } from 'react'
 
 import { computeSparklineDomain, computeSparklinePoints } from './charts/bklitSparkline'
-import { ColumnCaption, Message, Panel, TableViewport, WatchButton } from './components'
+import { ColumnCaption, Message, Panel, RecordPurchaseLink, TableViewport, WatchButton } from './components'
 import { fmt, pct } from './format'
 import type { PlusResult, PlusRun, Scorecard, Timing } from './types'
 
@@ -234,7 +234,12 @@ function ResultDetail({ result, onApiError }: { result: PlusResult; onApiError?:
             ) : 'Company snapshot observation time unavailable.'}
           </p>
         </div>
-        {onApiError && <WatchButton ticker={result.ticker} onApiError={onApiError} />}
+        {onApiError && (
+          <div className="flex flex-wrap items-center gap-2">
+            <WatchButton ticker={result.ticker} onApiError={onApiError} />
+            {!result.error && <RecordPurchaseLink ticker={result.ticker} />}
+          </div>
+        )}
       </div>
       {result.error && <Message kind="error">{result.error}</Message>}
       {dilution && (
