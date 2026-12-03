@@ -69,6 +69,21 @@ def print_plus(run: PlusRun, console: Console, *, detail: bool = False, scan: bo
             "CANDIDATE" if row.candidate else escape(row.error or ", ".join(reasons)),
         )
     console.print(table)
+    for row in run.results:
+        if evidence := row.sec_dilution:
+            precision = "≈" if evidence.share_precision else ""
+            prior = (
+                f"{precision}{evidence.year_ago_shares:,.0f}"
+                if evidence.year_ago_shares is not None
+                else "N/D"
+            )
+            if evidence.year_ago_period_end is not None:
+                prior += f" ({evidence.year_ago_period_end})"
+            console.print(
+                f"{escape(row.ticker)} KO-03 · SEC EDGAR diluted shares "
+                f"{precision}{evidence.shares:,.0f} ({evidence.period_end}) · "
+                f"year-ago quarter {prior} · {evidence.filing_url}"
+            )
     if scan and not run.shortlist:
         console.print("No PRIMARY or SECONDARY stocks in the sample.")
     if detail:

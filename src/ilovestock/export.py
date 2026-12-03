@@ -231,7 +231,12 @@ def write_plus_reports(
         NOTICE,
         f"iGrowth+ ({run.weights_version}), session {run.as_of}, regime {run.regime}",
         "Sources: Yahoo Finance, Finviz"
-        + (", SEC EDGAR" if run.fundamentals_source == "sec" else ""),
+        + (
+            ", SEC EDGAR"
+            if run.fundamentals_source == "sec"
+            or any(row.sec_dilution is not None for row in run.results)
+            else ""
+        ),
     ]
     for fmt in formats:
         path = run_dir / FORMATS[fmt]

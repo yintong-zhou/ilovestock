@@ -57,3 +57,24 @@ def test_legacy_baseline_rules_are_accepted_by_the_catalog(tmp_path):
     settings = load_strategies(path)
     assert settings.resolve(None) == (Profile.CURRENT, "yoy")
     assert settings.improved["risk"]["equity_eur"] == 30_000
+
+
+@pytest.mark.parametrize(
+    ("sales_points", "legacy_bonus", "expected_version"),
+    [(8, 3, "1.1"), (7, 4, "1.0")],
+)
+def test_legacy_default_weights_upgrade_without_relabeling_custom_weights(
+    tmp_path, sales_points, legacy_bonus, expected_version
+):
+    from ilovestock.strategy_config import load_strategies
+
+    path = tmp_path / "strategies.toml"
+    path.write_text(
+        '[improved.scoring]\nweights_version = "1.0"\n'
+        "[improved.scoring.points]\n"
+        f"G-01 = [{sales_points}, 4]\nG-05 = [{legacy_bonus}, 2, 1]\n",
+        encoding="utf-8",
+    )
+    scoring = load_strategies(path).improved["scoring"]
+    assert scoring["points"]["M-06"] == [legacy_bonus]
+    assert scoring["weights_version"] == expected_version

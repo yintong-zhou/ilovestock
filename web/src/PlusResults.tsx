@@ -211,8 +211,9 @@ function CriteriaTable({ label: caption, criteria }: { label: string; criteria: 
 }
 
 function ResultDetail({ result, onApiError }: { result: PlusResult; onApiError?: (error: unknown) => void }) {
-  const { base, signal, sizing, snapshot_observed_at: observed } = result
+  const { base, signal, sizing, snapshot_observed_at: observed, sec_dilution: dilution } = result
   const classification = [result.sector, result.industry].filter(Boolean).join(' · ')
+  const approximate = dilution?.share_precision ? '≈' : ''
   const openPassed = result.entry_reasons.includes('SIGNAL_OPEN_ALREADY_PASSED')
   const failed = [...result.universe, ...result.knockouts]
     .filter(({ status }) => status !== 'PASS' && status !== 'NOT_APPLICABLE')
@@ -236,6 +237,20 @@ function ResultDetail({ result, onApiError }: { result: PlusResult; onApiError?:
         {onApiError && <WatchButton ticker={result.ticker} onApiError={onApiError} />}
       </div>
       {result.error && <Message kind="error">{result.error}</Message>}
+      {dilution && (
+        <p className="text-sm text-muted">
+          KO-03 found {approximate}{metric(dilution.shares)} diluted shares for {dilution.period_end}.{' '}
+          {dilution.year_ago_shares !== null ? (
+            <>
+              The year-ago quarter had {approximate}{metric(dilution.year_ago_shares)}
+              {dilution.year_ago_period_end && ` as of ${dilution.year_ago_period_end}`}.
+            </>
+          ) : 'Comparable year-ago quarter unavailable.'}{' '}
+          <a className="text-teal-tint underline" href={dilution.filing_url} target="_blank" rel="noreferrer">
+            SEC EDGAR filing
+          </a>
+        </p>
+      )}
       {failed.length > 0 && (
         <div>
           <h3 className="mb-1 font-semibold">Exclusion checks</h3>

@@ -277,6 +277,8 @@ Mappatura Finviz utile: `EPS Q/Q` → `eps_growth_yoy`, `Sales Q/Q` → `revenue
 
 Uno split dopo il trimestre di un anno prima rende EPS e diluizione `MISSING_DATA`: Yahoo potrebbe non averli rettificati. G-03, Q-02…Q-04, V-03, V-04 e U-05 non si valutano, quindi `maximum` scende a 68 nello Screener e a 54 in Analysis. Il quote osservato dopo la chiusura vale per l'ultima seduta.
 
+Con un contatto SEC configurato, KO-03 cerca in EDGAR Companyfacts le azioni diluite medie ponderate quando Yahoo non può calcolare la diluizione. Se serve, cerca anche nell'allegato ai risultati di un 8-K, quando periodi, valori e unità sono riconoscibili. Il confronto richiede due trimestri dello stesso deposito, disponibile prima della seduta, con una base azionaria univoca. Se è disponibile solo il dato recente o se l'arrotondamento può cambiare l'esito, il dettaglio mostra il valore e il deposito e KO-03 resta `MISSING_DATA`.
+
 ---
 
 ## 5. Definizioni delle metriche

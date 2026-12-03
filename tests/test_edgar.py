@@ -197,3 +197,116 @@ def test_provider_requires_declared_contact(tmp_path):
 
     with pytest.raises(ValueError, match="User-Agent"):
         EdgarProvider("just an app name", tmp_path)
+
+
+@pytest.mark.parametrize(
+    ("prior_accession", "prior_filed", "expected_prior"),
+    [
+        ("0000001234-26-000010", "2026-11-02", 1_323_808_000),
+        ("0000001234-25-000010", "2025-11-02", None),
+        ("0000001234-26-000010", "2026-12-02", None),
+    ],
+)
+def test_diluted_shares_pair_only_matching_quarters_from_one_available_filing(
+    prior_accession, prior_filed, expected_prior
+):
+    from ilovestock.providers.edgar import _diluted_share_comparison
+
+    accession = "0000001234-26-000010"
+    facts = payload(
+        WeightedAverageNumberOfDilutedSharesOutstanding=[
+            filing(
+                "2026-09-26",
+                "2026-11-02",
+                1_311_064_000,
+                start="2026-06-28",
+                accn=accession,
+                form="8-K",
+            ),
+            filing(
+                "2025-09-27",
+                prior_filed,
+                1_323_808_000,
+                start="2025-06-29",
+                accn=prior_accession,
+                form="8-K",
+            ),
+            filing(
+                "2025-09-27",
+                "2026-11-02",
+                1_400_000_000,
+                start="2024-09-29",
+                accn=accession,
+                form="10-K",
+            ),
+        ]
+    )
+    evidence = _diluted_share_comparison(facts, 1234, date(2026, 12, 2), date(2026, 9, 30))
+    assert (evidence.period_end, evidence.shares) == (date(2026, 9, 26), 1_311_064_000)
+    assert evidence.year_ago_shares == expected_prior
+    assert evidence.filing_url.startswith("https://www.sec.gov/Archives/edgar/data/1234/")
+    assert _diluted_share_comparison(facts, 1234, date(2026, 12, 2), date(2026, 6, 30)) is None
+
+
+def test_diluted_shares_never_reuse_an_old_quarter_when_latest_is_unavailable():
+    from ilovestock.providers.edgar import _diluted_share_comparison
+
+    facts = payload(
+        Revenues=[filing("2026-09-30", "2026-11-02", 100, start="2026-07-01")],
+        WeightedAverageNumberOfDilutedSharesOutstanding=[
+            filing(
+                "2026-06-30",
+                "2026-08-03",
+                100,
+                start="2026-04-01",
+                accn="0000001234-26-000009",
+            ),
+        ],
+    )
+    assert _diluted_share_comparison(facts, 1234, date(2026, 12, 2), None) is None
+
+
+def test_diluted_share_fallback_uses_cached_companyfacts_for_single_listings(tmp_path, monkeypatch):
+    import json
+
+    from ilovestock.providers.edgar import EdgarProvider
+
+    (tmp_path / "tickers.json").write_text(
+        json.dumps(
+            {
+                "fields": ["ticker", "cik"],
+                "data": [["SINGLE", 1234], ["DUAL-A", 2345], ["DUAL-B", 2345]],
+            }
+        ),
+        encoding="utf-8",
+    )
+    (tmp_path / "1234.json").write_text(
+        json.dumps(
+            payload(
+                WeightedAverageNumberOfDilutedSharesOutstanding=[
+                    filing(
+                        "2026-09-30",
+                        "2026-11-02",
+                        110,
+                        start="2026-07-01",
+                        accn="0000001234-26-000010",
+                    ),
+                    filing(
+                        "2025-09-30",
+                        "2026-11-02",
+                        100,
+                        start="2025-07-01",
+                        accn="0000001234-26-000010",
+                    ),
+                ]
+            )
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(
+        "ilovestock.providers.edgar._download", lambda *_: pytest.fail("unexpected SEC request")
+    )
+    provider = EdgarProvider("iLoveStock dev@example.com", tmp_path)
+    evidence = provider.diluted_shares("SINGLE", date(2026, 12, 2), date(2026, 9, 30))
+    assert (evidence.shares, evidence.year_ago_shares) == (110, 100)
+    assert provider.diluted_shares("DUAL.B", date(2026, 12, 2), date(2026, 9, 30)) is None

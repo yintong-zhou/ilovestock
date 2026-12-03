@@ -96,7 +96,7 @@ def _improved(
             f'or set sec_user_agent in {path} to "iLoveStock YOUR_EMAIL".'
         )
     source = PlusSources(
-        sec_user_agent if use_sec else "", DEFAULT_CACHE_DIR / "3q-plus", rules=parameters
+        sec_user_agent, DEFAULT_CACHE_DIR / "3q-plus", rules=parameters, use_sec=use_sec
     )
     return run_plus(source, parameters, progress=progress, tickers=tickers, max_results=max_results)
 

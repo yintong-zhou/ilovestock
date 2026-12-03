@@ -17,7 +17,7 @@ from ilovestock.market_calendar import session_close, sessions
 from ilovestock.providers import finviz, proxies
 from ilovestock.providers.base import HISTORY_PERIOD, DataError
 from ilovestock.providers.cache import _replace
-from ilovestock.providers.edgar import EdgarProvider, Quarter
+from ilovestock.providers.edgar import DilutedShares, EdgarProvider, Quarter
 from ilovestock.providers.yahoo import COLUMNS, MARKET_TZ, _num, drop_partial_bar, session_end
 
 logger = logging.getLogger(__name__)
@@ -47,6 +47,7 @@ _REVISION_DAYS = (7, 30, 60, 90)
 # Covers 252 sessions and 52 completed weeks, and reaches the year-ago quarter that the
 # Yahoo split check needs even while the latest report is about five months old.
 _YAHOO_HISTORY_MONTHS = 18
+_SEC_HISTORY_MONTHS = 24
 _SCREENER = "https://finviz.com/screener.ashx?v=111&f=geo_usa,cap_{}&o=-marketcap"
 
 
@@ -353,18 +354,29 @@ def _history_months(rules: dict) -> int:
 
 
 class PlusSources:
-    def __init__(self, user_agent: str, cache_dir: Path, *, rules: dict | None = None):
+    def __init__(
+        self,
+        user_agent: str,
+        cache_dir: Path,
+        *,
+        rules: dict | None = None,
+        use_sec: bool | None = None,
+    ):
         self.dir = cache_dir
-        self.edgar = EdgarProvider(user_agent, cache_dir / "edgar") if user_agent else None
-        self._months = (
-            _history_months(rules)
-            if rules is not None and not self.use_sec
-            else _YAHOO_HISTORY_MONTHS
-        )
+        self._use_sec = bool(user_agent) if use_sec is None else use_sec
+        self.edgar = None
+        if self._use_sec or user_agent:
+            try:
+                self.edgar = EdgarProvider(user_agent, cache_dir / "edgar")
+            except ValueError:
+                if self._use_sec:
+                    raise
+                logger.warning("iGrowth+ KO-03 fallback requires a valid SEC EDGAR contact")
+        self._months = _history_months(rules) if rules is not None else _YAHOO_HISTORY_MONTHS
 
     @property
     def use_sec(self) -> bool:
-        return self.edgar is not None
+        return self._use_sec
 
     def sample(
         self,
@@ -398,7 +410,7 @@ class PlusSources:
         now = _now()
         close = _scheduled_close(now.date())
         intraday = "-open" if close is not None and now < close else ""
-        if self.use_sec:
+        if self.use_sec and self._months <= _SEC_HISTORY_MONTHS:
             window, history_dir = {"period": HISTORY_PERIOD}, "history"
         else:
             start = pd.Timestamp(now.date()) - pd.DateOffset(months=self._months)
@@ -440,6 +452,21 @@ class PlusSources:
 
     def quarters(self, ticker: str, cutoff: date) -> list[Quarter]:
         return self.edgar.quarters(ticker, cutoff) if self.edgar else []
+
+    def diluted_shares(
+        self, ticker: str, cutoff: date, period_end: date | None
+    ) -> DilutedShares | None:
+        if self.edgar is None:
+            return None
+        try:
+            return self.edgar.diluted_shares(ticker, cutoff, period_end)
+        except (DataError, OSError):
+            logger.warning(
+                "iGrowth+ SEC EDGAR KO-03 fallback unavailable",
+                exc_info=True,
+                extra={"ticker": ticker},
+            )
+            return None
 
     @property
     def _snapshot_dir(self) -> Path:

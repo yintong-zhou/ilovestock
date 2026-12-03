@@ -37,6 +37,7 @@ def test_sample_uses_cap_buckets_and_reuses_closed_session(tmp_path, monkeypatch
         ("", 252, {"start": "2024-12-09"}),
         ("", 390, {"start": "2024-09-09"}),
         ("iLoveStock dev@example.com", 252, {"period": "2y"}),
+        ("iLoveStock dev@example.com", 520, {"start": "2024-02-09"}),
     ],
 )
 def test_history_preserves_split_events_and_drops_incomplete_session(
@@ -391,6 +392,29 @@ def test_observe_finviz_http_error_is_logged_not_hidden(tmp_path, monkeypatch, c
     monkeypatch.setattr("ilovestock.providers.finviz.get_stock", finviz_404)
     PlusSources("iLoveStock dev@example.com", tmp_path).snapshot("TEST", date(2026, 6, 9))
     assert "iGrowth+ Finviz ownership unavailable" in caplog.text
+
+
+def test_yahoo_snapshot_reads_recorded_quote_fields(tmp_path, monkeypatch):
+    from conftest import FIX
+
+    from ilovestock.providers.plus import PlusSources
+
+    # Financial fields from the DAN snapshot captured on 2026-12-03.
+    info = json.loads((FIX / "DAN_plus_info.json").read_text(encoding="utf-8"))
+    quote = SimpleNamespace(
+        info={**info, "quoteType": "EQUITY", "exchange": "NYQ", "industry": "Auto Parts"},
+        quarterly_income_stmt=pd.DataFrame(),
+        calendar={},
+        get_earnings_estimate=pd.DataFrame,
+        get_earnings_dates=lambda **_: pd.DataFrame(),
+    )
+    now = at_ny("2026-12-03 04:05")
+    monkeypatch.setattr("ilovestock.providers.plus._now", lambda: now)
+    monkeypatch.setattr("ilovestock.providers.plus.yf.Ticker", lambda _: quote)
+
+    snapshot = PlusSources("", tmp_path).snapshot("DAN", now.date())
+    assert snapshot.yahoo_financials == {"cash": 321_000_000, "ev_sales": 0.446}
+    assert snapshot.insider_ownership == 0.01723
 
 
 def test_year_over_year_reads_the_recorded_yahoo_statement():

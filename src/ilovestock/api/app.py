@@ -220,8 +220,12 @@ def create_app(
             raise cfgmod.ConfigError(
                 "To use SEC EDGAR with iGrowth+, add your contact email in Settings."
             )
-        agent = settings.sec_user_agent if cfg.plus_use_sec else ""
-        return PlusSources(agent, DEFAULT_CACHE_DIR / "3q-plus", rules=rules)
+        return PlusSources(
+            settings.sec_user_agent,
+            DEFAULT_CACHE_DIR / "3q-plus",
+            rules=rules,
+            use_sec=cfg.plus_use_sec,
+        )
 
     def archive_strategy(payload: dict) -> None:
         try:

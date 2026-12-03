@@ -191,15 +191,16 @@ class StrategySettings:
         """Validate only the active strategy's parameters."""
         if profile != Profile.IMPROVED:
             return {}
-        values = deepcopy(_DEFAULT_VALUES[profile])
+        defaults = _DEFAULT_VALUES[profile]
+        values = deepcopy(defaults)
         overrides = self._overrides.get(profile, {})
         if not isinstance(overrides, dict):
             raise ConfigError(f"Invalid strategy setting: {profile}")
         _merge(values, overrides, f"{profile}.")
-        if values["scoring"]["weights_version"] == "1.0":
-            values["scoring"]["weights_version"] = _DEFAULT_VALUES[profile]["scoring"][
-                "weights_version"
-            ]
+        scoring = values["scoring"]
+        default_scoring = defaults["scoring"]
+        if scoring["weights_version"] == "1.0" and scoring["points"] == default_scoring["points"]:
+            scoring["weights_version"] = default_scoring["weights_version"]
         _validate_method(values)
         _validate_improved(values)
         return values

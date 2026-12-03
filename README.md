@@ -106,15 +106,23 @@ iGrowth+ defaults to **Yahoo Finance** for fundamentals and starts with 18 month
 of daily prices. Longer custom indicator windows extend that history. With Yahoo,
 revenue growth, EPS growth and share dilution compare the latest quarter with the
 same quarter a year earlier. A stock split since that quarter makes EPS growth and
-dilution unknown, and unknown dilution excludes the stock. Margin trends,
+dilution unknown on Yahoo. Margin trends,
 growth acceleration, the Rule of 40 and the reverse DCF need SEC EDGAR, so each
 scorecard shows how many of the 100 points it evaluated. Signals use completed
 daily bars, and the latest run can use Yahoo quote data observed after the close.
 
+With **Yahoo Finance** selected, add a **SEC EDGAR contact email** in **Settings → iGrowth+**
+to look up missing KO-03 dilution data in EDGAR Companyfacts. KO-03 uses the
+two comparable quarters from the same filing. It can also read earnings release
+exhibits with clear quarterly columns, share counts, and units. If only the recent quarter is
+available, the result shows that value and keeps KO-03 N/D, which excludes the stock.
+The filing link appears in the result details. KO-03 also stays N/D when rounding
+in the exhibit could change the result or the share class is ambiguous.
+
 To use the full quarterly scorecard, choose **SEC EDGAR** in **Settings → iGrowth+**,
 enter a contact email, and save. For the CLI, set `plus_use_sec = true` and
 `sec_contact_email` under `[network]` in `~/.config/ilovestock/config.toml`.
-With SEC EDGAR enabled, a blank email falls back to `sec_user_agent` in
+In either mode, a blank email falls back to `sec_user_agent` in
 `strategies.toml`. The `ILOVESTOCK_SEC_USER_AGENT` environment variable takes precedence
 over both contact settings. Run
 `ilovestock config strategies` to see the available TOML settings and defaults.

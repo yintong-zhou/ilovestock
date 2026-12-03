@@ -509,16 +509,70 @@ class YahooSources(FixtureSources):
     def quarters(self, ticker, cutoff):
         pytest.fail("Yahoo mode read SEC quarters")
 
+    def diluted_shares(self, ticker, cutoff, period_end):
+        return None
+
 
 def test_yahoo_mode_checks_eps_growth_and_dilution(tmp_path):
     from ilovestock.plus import run_plus
 
+    class NoFallbackNeeded(YahooSources):
+        def diluted_shares(self, *_):
+            pytest.fail("Yahoo supplied a comparable diluted share pair")
+
     cfg = load_strategies(tmp_path / "strategies.toml").improved
-    row = run_plus(YahooSources(), cfg, NOW, tickers=["AAA"]).results[0]
+    row = run_plus(NoFallbackNeeded(), cfg, NOW, tickers=["AAA"]).results[0]
     rules = {rule.id: rule for rule in row.scorecard.criteria}
     assert rules["G-02"].values == {"eps_growth_latest": pytest.approx(1 / 3)}
     assert (rules["G-02"].status, rules["Q-06"].status) == ("PASS", "PASS")
     assert (row.knockouts[-1].code, row.knockouts[-1].status) == ("KO-03", "PASS")
+
+
+@pytest.mark.parametrize(
+    ("latest", "prior", "precision", "status"),
+    [
+        (110e6, 100e6, 0, "PASS"),
+        (115e6, 100e6, 0, "FAIL"),
+        (101e6, None, 0, "MISSING_DATA"),
+        (110e6, 100e6, 100_000, "MISSING_DATA"),
+    ],
+)
+def test_sec_diluted_shares_fill_only_the_yahoo_knockout(
+    tmp_path, latest, prior, precision, status
+):
+    from ilovestock.plus import run_plus
+    from ilovestock.providers.edgar import DilutedShares
+
+    class MixedSources(YahooSources):
+        def history(self, ticker):
+            daily = super().history(ticker)
+            if ticker == "AAA":
+                daily.loc[daily.index[-30], "Stock Splits"] = 2.0
+            return daily
+
+        def diluted_shares(self, ticker, cutoff, period_end):
+            assert (ticker, cutoff, period_end) == ("AAA", self.as_of, date(2026, 3, 31))
+            return DilutedShares(
+                period_end,
+                latest,
+                "https://www.sec.gov/filing",
+                date(2025, 3, 31) if prior else None,
+                prior,
+                precision,
+            )
+
+    cfg = load_strategies(tmp_path / "strategies.toml").improved
+    run = run_plus(MixedSources(), cfg, NOW, tickers=["AAA"])
+    row = run.results[0]
+    assert run.fundamentals_source == "yahoo"
+    assert row.knockouts[-1].status == status
+    assert row.sec_dilution.shares == latest
+    if status == "PASS":
+        rules = {rule.id: rule.status for rule in row.scorecard.criteria}
+        assert rules["Q-06"] == rules["G-02"] == "MISSING_DATA"
+        assert row.knockouts[-1].value == pytest.approx(0.10)
+    else:
+        assert row.scorecard is None
 
 
 @pytest.mark.parametrize(

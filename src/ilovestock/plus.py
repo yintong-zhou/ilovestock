@@ -40,7 +40,7 @@ from ilovestock.plus_signals import (
     trade_size,
 )
 from ilovestock.providers.base import BENCHMARK, DataError
-from ilovestock.providers.edgar import Quarter, consecutive_quarters
+from ilovestock.providers.edgar import DilutedShares, Quarter, consecutive_quarters
 from ilovestock.providers.plus import Snapshot
 
 logger = logging.getLogger(__name__)
@@ -65,6 +65,10 @@ class Sources(Protocol):
     def snapshot(self, ticker: str, as_of: date, *, cutoff: datetime) -> Snapshot: ...
 
     def quarters(self, ticker: str, cutoff: date) -> list[Quarter]: ...
+
+    def diluted_shares(
+        self, ticker: str, cutoff: date, period_end: date | None
+    ) -> DilutedShares | None: ...
 
 
 @dataclass(frozen=True)
@@ -101,6 +105,7 @@ class PlusResult:
     base: ChartBase | None = None
     error: str | None = None
     snapshot_observed_at: datetime | None = None
+    sec_dilution: DilutedShares | None = None
 
 
 @dataclass(frozen=True)
@@ -155,6 +160,20 @@ def split_aligned(quarter: Quarter, splits: pd.Series) -> dict[str, float]:
 
 def _is_positive(value):
     return value is not None and value != NA and math.isfinite(value) and value > 0
+
+
+def _reported_dilution(evidence: DilutedShares, limit: float) -> float | None:
+    prior = evidence.year_ago_shares
+    half_step = evidence.share_precision / 2
+    if prior is None or prior <= half_step:
+        return None
+    difference = evidence.shares - prior
+    if half_step:
+        lower = (difference - 2 * half_step) / (prior + half_step)
+        upper = (difference + 2 * half_step) / (prior - half_step)
+        if lower <= limit < upper:
+            return None
+    return difference / prior
 
 
 def _snapshot_metrics(snapshot, m, cfg, *, yahoo: bool):
@@ -311,7 +330,13 @@ def _stock(
     m.update(metrics, price=price)
     liquid = not _has_failed(row.universe)
     if liquid:
-        row.knockouts = knockouts(m, cfg)
+        dilution = m["dilution_yoy"]
+        if yahoo and dilution in (None, NA):
+            evidence = source.diluted_shares(ticker, session, period_end)
+            row.sec_dilution = evidence
+            if evidence is not None:
+                dilution = _reported_dilution(evidence, cfg["knockout"]["max_share_dilution_yoy"])
+        row.knockouts = knockouts(m | {"dilution_yoy": dilution}, cfg)
         _snapshot_metrics(snapshot, m, cfg, yahoo=yahoo)
     return _Stock(row, daily, m, snapshot, liquid, period_end)
 

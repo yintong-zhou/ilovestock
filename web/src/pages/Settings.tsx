@@ -135,14 +135,14 @@ export default function Settings({ onApiError, onSaved }: {
                   onChange={(source) => setCfg({ ...cfg, plus_use_sec: source === 'sec' })}
                 />
               </Field>
-              {cfg.plus_use_sec && (
-                <Field label="SEC EDGAR contact email"
-                  hint="iGrowth+ includes this email with requests to SEC EDGAR.">
-                  <input className={inputClass} type="email" autoComplete="email" spellCheck={false}
-                    placeholder="you@example.com" value={cfg.sec_contact_email}
-                    onChange={(e) => setCfg({ ...cfg, sec_contact_email: e.target.value })} />
-                </Field>
-              )}
+              <Field label="SEC EDGAR contact email"
+                hint={cfg.plus_use_sec
+                  ? 'iGrowth+ includes this email with requests to SEC EDGAR.'
+                  : 'Optional. Enables SEC EDGAR as a fallback for missing dilution data and shares this email with the SEC.'}>
+                <input className={inputClass} type="email" autoComplete="email" spellCheck={false}
+                  placeholder="you@example.com" value={cfg.sec_contact_email}
+                  onChange={(e) => setCfg({ ...cfg, sec_contact_email: e.target.value })} />
+              </Field>
             </div>
           </Panel>
           {GROUPS.map((g) => (

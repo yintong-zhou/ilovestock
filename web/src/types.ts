@@ -81,6 +81,14 @@ export interface PlusResult {
   industry: string | null
   market_cap: number | null
   snapshot_observed_at?: string | null
+  sec_dilution?: {
+    period_end: string
+    shares: number
+    filing_url: string
+    year_ago_period_end: string | null
+    year_ago_shares: number | null
+    share_precision?: number
+  } | null
   universe: Check[]
   knockouts: Check[]
   scorecard: Scorecard | null

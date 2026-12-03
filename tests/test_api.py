@@ -149,7 +149,7 @@ def test_edgar_contact_from_settings_is_used_by_igrowth_plus(
     agents = []
 
     def offline_run(source, *_args, **_kwargs):
-        agents.append(source.edgar.user_agent if source.edgar else None)
+        agents.append((source.use_sec, source.edgar.user_agent if source.edgar else None))
         return PlusRun(date(2026, 12, 2), "test", "UNKNOWN", None, 0, 0, [], {}, [], [])
 
     monkeypatch.setattr("ilovestock.api.app.run_plus", offline_run)
@@ -163,7 +163,11 @@ def test_edgar_contact_from_settings_is_used_by_igrowth_plus(
     run = client.post(f"/api/{route}", json=run_request)
     assert run.status_code == 200, run.text
     assert run.json()["profile"] == "improved"
-    assert agents == [None, None, "iLoveStock contact@example.org"]
+    assert agents == [
+        (False, None),
+        (False, "iLoveStock contact@example.org"),
+        (True, "iLoveStock contact@example.org"),
+    ]
     client.put("/api/config", json={"sec_contact_email": ""}).raise_for_status()
     assert client.get("/api/strategies").json()["edgar_configured"] is False
     missing = client.post(f"/api/{route}", json=run_request)
