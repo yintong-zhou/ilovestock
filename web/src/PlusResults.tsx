@@ -1,22 +1,12 @@
 import { useState } from 'react'
+import { useTranslation } from 'react-i18next'
 
 import { PriceChart } from './charts/PriceChart'
 import { ColumnCaption, InfoTip, Message, Panel, RecordPurchaseLink, TableViewport, VerdictBadge, WatchButton } from './components'
-import { criterionInfo, ruleNames } from './criteria'
+import { criterionInfo, displayName, ruleName } from './criteria'
 import { fmt, pct } from './format'
+import i18n from './i18n'
 import type { PlusResult, PlusRun, Scorecard, Timing } from './types'
-
-const phaseNotes: Record<string, string> = {
-  ENTRY: 'A setup triggered at the last close.',
-  EXPIRED: 'A setup triggered, but the next opening has already passed.',
-  BLOCKED: 'A setup triggered, but an entry rule blocks it. See the entry status.',
-  WATCH: 'Price is near the pivot. Wait for a breakout on volume.',
-  EXTENDED: 'Price is too far above the pivot. Wait for a pullback or a new base.',
-  EARLY: 'Price is well below the pivot. The setup is still forming.',
-  WAIT_EARNINGS: 'Earnings are due soon. Wait for the release.',
-  AVOID: 'The market regime or the 200-day trend is against an entry.',
-  MISSING_DATA: 'Some inputs are unavailable, so the moment cannot be judged.',
-}
 
 function phaseColor(phase: string) {
   if (phase === 'ENTRY') return 'text-pass'
@@ -24,9 +14,15 @@ function phaseColor(phase: string) {
   return 'text-nd'
 }
 
+/** Readable name of a backend code (tier, phase, signal, status...) in the current language. */
 function label(value: string) {
-  return value.toLowerCase().replaceAll('_', ' ').replace(/^./, (c) => c.toUpperCase())
+  const key = `enum.${value.toUpperCase()}`
+  return i18n.exists(key)
+    ? i18n.t(key)
+    : value.toLowerCase().replaceAll('_', ' ').replace(/^./, (c) => c.toUpperCase())
 }
+
+const locale = () => (i18n.language === 'it' ? 'it-IT' : 'en-US')
 
 function statusColor(status: string) {
   if (status === 'PASS' || status === 'PRIMARY') return 'text-pass'
@@ -36,68 +32,71 @@ function statusColor(status: string) {
 }
 
 function metric(value: string | number | boolean | null) {
-  if (typeof value === 'boolean') return value ? 'Yes' : 'No'
+  if (typeof value === 'boolean') return i18n.t(value ? 'plus.yes' : 'plus.no')
   if (typeof value !== 'number') return value ?? 'N/D'
-  return value.toLocaleString('en-US', { maximumFractionDigits: 4 })
+  return value.toLocaleString(locale(), { maximumFractionDigits: 4 })
 }
 
 function ScoreDetails({ card }: { card: Scorecard }) {
+  const { t } = useTranslation()
   return (
     <div className="min-w-0 space-y-2">
-      <h3 className="font-semibold">Scorecard</h3>
+      <h3 className="font-semibold">{t('plus.scorecard')}</h3>
       <dl className="flex flex-wrap gap-x-4 gap-y-1.5 text-sm">
         {Object.entries(card.blocks).map(([block, points]) => (
           <div key={block} className="flex items-baseline gap-1.5">
             <dt className="text-muted">{label(block)}</dt>
-            <dd className="font-semibold whitespace-nowrap">{points} pts</dd>
+            <dd className="font-semibold whitespace-nowrap">{t('plus.pts', { n: points })}</dd>
           </div>
         ))}
         <div className="flex items-baseline gap-1.5">
-          <dt className="text-muted">Missing points<InfoTip name="Missing points" /></dt>
-          <dd className="font-semibold whitespace-nowrap">{card.missing_points} pts</dd>
+          <dt className="text-muted">{t('plus.missingPoints')}<InfoTip name="Missing points" /></dt>
+          <dd className="font-semibold whitespace-nowrap">{t('plus.pts', { n: card.missing_points })}</dd>
         </div>
         <div className="flex items-baseline gap-1.5">
-          <dt className="text-muted">Criteria evaluated<InfoTip name="Criteria evaluated" /></dt>
-          <dd className="font-semibold whitespace-nowrap">{card.criteria.reduce((sum, c) => sum + c.max, 0)} of 100 pts</dd>
+          <dt className="text-muted">{t('plus.evaluated')}<InfoTip name="Criteria evaluated" /></dt>
+          <dd className="font-semibold whitespace-nowrap">{t('plus.ofHundred', { n: card.criteria.reduce((sum, c) => sum + c.max, 0) })}</dd>
         </div>
       </dl>
-      <CriteriaTable label="Scorecard criteria" criteria={card.criteria} />
+      <CriteriaTable label={t('plus.scorecardCriteria')} criteria={card.criteria} />
     </div>
   )
 }
 
 function TimingDetails({ timing }: { timing: Timing }) {
+  const { t } = useTranslation()
   return (
     <div className="min-w-0 space-y-2">
       <h3 className="font-semibold">
-        Entry timing<InfoTip name="Timing" />: <span className={phaseColor(timing.phase)}>{label(timing.phase)}</span>{' '}
-        <span className="font-normal text-muted">· {fmt(timing.score, 1)}/100 · missing {timing.missing_points} pts</span>
+        {t('plus.entryTiming')}<InfoTip name="Timing" />: <span className={phaseColor(timing.phase)}>{label(timing.phase)}</span>{' '}
+        <span className="font-normal text-muted">{t('plus.timingMissing', { score: fmt(timing.score, 1), n: timing.missing_points })}</span>
       </h3>
-      <p className="text-sm text-muted">{phaseNotes[timing.phase] ?? ''} Informational: it does not change the candidate decision.</p>
-      <CriteriaTable label="Entry timing criteria" criteria={timing.criteria} />
+      <p className="text-sm text-muted">{i18n.exists(`plus.phase${timing.phase}`) ? `${t(`plus.phase${timing.phase}`)} ` : ''}{t('plus.informational')}</p>
+      <CriteriaTable label={t('plus.timingCriteria')} criteria={timing.criteria} />
     </div>
   )
 }
 
 function CriteriaTable({ label: caption, criteria }: { label: string; criteria: Scorecard['criteria'] }) {
+  const { t } = useTranslation()
   return (
       <TableViewport label={caption}>
         <table role="table" className="reflow-table scorecard-table w-full text-left text-sm">
           <thead role="rowgroup" className="border-b border-line text-muted">
             <tr role="row">
-              <th role="columnheader" scope="col" className="w-1/3 py-1.5 pr-3 font-normal">Criterion</th>
-              <th role="columnheader" scope="col" className="w-28 py-1.5 pr-3 font-normal">Status</th>
-              <th role="columnheader" scope="col" className="w-12 py-1.5 text-right font-normal">Points</th>
-              <th role="columnheader" scope="col" className="py-1.5 pl-3 font-normal">Values</th>
+              <th role="columnheader" scope="col" className="w-1/3 py-1.5 pr-3 font-normal">{t('plus.colCriterion')}</th>
+              <th role="columnheader" scope="col" className="w-28 py-1.5 pr-3 font-normal">{t('plus.colStatus')}</th>
+              <th role="columnheader" scope="col" className="w-12 py-1.5 text-right font-normal">{t('plus.colPoints')}</th>
+              <th role="columnheader" scope="col" className="py-1.5 pl-3 font-normal">{t('plus.colValues')}</th>
             </tr>
           </thead>
           <tbody role="rowgroup">
             {criteria.map((criterion) => (
               <tr key={criterion.id} role="row" className="border-b border-line last:border-0">
                 <th role="rowheader" scope="row" className="py-1.5 pr-3 align-top font-semibold wrap-anywhere">
-                  {ruleNames[criterion.id] ?? criterion.id}{' '}
+                  {ruleName(criterion.id)}{' '}
                   <span className="font-normal whitespace-nowrap text-muted">{criterion.id}</span>
-                  <InfoTip name={ruleNames[criterion.id] ?? criterion.id} text={criterionInfo(criterion.id)} />
+                  <InfoTip name={criterion.id} text={criterionInfo(criterion.id)} />
                 </th>
                 <td role="cell" className={`scorecard-status py-1.5 pr-3 align-top wrap-anywhere ${statusColor(criterion.status)}`}>{label(criterion.status)}</td>
                 <td role="cell" className="scorecard-points py-1.5 text-right align-top whitespace-nowrap tabular-nums">{criterion.points}/{criterion.max}</td>
@@ -124,6 +123,7 @@ function ResultDetail({ result, screening, onApiError }: {
   screening: boolean
   onApiError?: (error: unknown) => void
 }) {
+  const { t } = useTranslation()
   const { base, signal, sizing, snapshot_observed_at: observed, sec_dilution: dilution } = result
   const classification = [result.sector, result.industry].filter(Boolean).join(' · ')
   const approximate = dilution?.share_precision ? '≈' : ''
@@ -145,13 +145,13 @@ function ResultDetail({ result, screening, onApiError }: {
           {classification && <p className="text-sm text-muted">{classification}</p>}
           <p className="text-sm text-muted">
             {observed ? (
-              <>Company snapshot observed <time dateTime={observed}>
-                {new Date(observed).toLocaleString('en-US', {
+              <>{t('plus.snapshot')} <time dateTime={observed}>
+                {new Date(observed).toLocaleString(locale(), {
                   timeZone: 'America/New_York', year: 'numeric', month: 'short',
                   day: 'numeric', hour: 'numeric', minute: '2-digit', timeZoneName: 'short',
                 })}
               </time></>
-            ) : 'Company snapshot observation time unavailable.'}
+            ) : t('plus.snapshotNone')}
           </p>
         </div>
         {onApiError && (
@@ -164,26 +164,26 @@ function ResultDetail({ result, screening, onApiError }: {
       {result.error && <Message kind="error">{result.error}</Message>}
       {dilution && (
         <p className="text-sm text-muted">
-          KO-03 found {approximate}{metric(dilution.shares)} diluted shares for {dilution.period_end}.{' '}
-          {dilution.year_ago_shares !== null ? (
-            <>
-              The year-ago quarter had {approximate}{metric(dilution.year_ago_shares)}
-              {dilution.year_ago_period_end && ` as of ${dilution.year_ago_period_end}`}.
-            </>
-          ) : 'Comparable year-ago quarter unavailable.'}{' '}
+          {t('plus.koFound', { approx: approximate, shares: metric(dilution.shares), date: dilution.period_end })}{' '}
+          {dilution.year_ago_shares !== null
+            ? t('plus.koYearAgo', {
+              approx: approximate, shares: metric(dilution.year_ago_shares),
+              asOf: dilution.year_ago_period_end ? t('plus.koAsOf', { date: dilution.year_ago_period_end }) : '',
+            })
+            : t('plus.koNone')}{' '}
           <a className="text-teal-tint underline" href={dilution.filing_url} target="_blank" rel="noreferrer">
-            SEC EDGAR filing
+            {t('plus.filing')}
           </a>
         </p>
       )}
       {failed.length > 0 && (
         <div>
-          <h3 className="mb-1 font-semibold">Exclusion checks</h3>
+          <h3 className="mb-1 font-semibold">{t('plus.exclusion')}</h3>
           <ul className="list-disc space-y-1 pl-5 text-sm text-muted">
             {failed.map(({ code, status, reason, value }) => (
               <li key={code}>
                 <strong className={statusColor(status)}>{code}</strong>
-                <InfoTip name={ruleNames[code] ?? code} text={criterionInfo(code)} />{' '}
+                <InfoTip name={code} text={criterionInfo(code)} />{' '}
                 {reason}{value !== null && ` (${metric(value)})`}
               </li>
             ))}
@@ -192,11 +192,11 @@ function ResultDetail({ result, screening, onApiError }: {
       )}
       {!screening && result.entry_reasons.length > 0 && (
         <div>
-          <h3 className="mb-1 font-semibold">Entry checks</h3>
+          <h3 className="mb-1 font-semibold">{t('plus.entryChecks')}</h3>
           <ul className="list-disc space-y-1 pl-5 text-sm text-muted">
             {result.entry_reasons.map((reason) => (
               <li key={reason}>
-                {reason === 'SIGNAL_OPEN_ALREADY_PASSED' ? 'The scheduled opening has passed. This setup has expired.' : reason}
+                {reason === 'SIGNAL_OPEN_ALREADY_PASSED' ? t('plus.expired') : reason}
                 <InfoTip name={reason} />
               </li>
             ))}
@@ -205,21 +205,21 @@ function ResultDetail({ result, screening, onApiError }: {
       )}
       {!screening && signal && (
         <div>
-          <h3 className="mb-1 font-semibold">{label(signal.kind)} on {signal.signal_date}</h3>
+          <h3 className="mb-1 font-semibold">{t('plus.signalOn', { kind: label(signal.kind), date: signal.signal_date })}</h3>
           <p className="text-sm text-muted">
-            {label(signal.pivot_source)} pivot ${fmt(signal.pivot)}. Reference low ${fmt(signal.reference_low)}.
-            {signal.base_type !== null && ` Base type ${signal.base_type}.`}
+            {t('plus.pivotLine', { source: label(signal.pivot_source), pivot: fmt(signal.pivot), low: fmt(signal.reference_low) })}
+            {signal.base_type !== null && t('plus.baseType', { type: signal.base_type })}
           </p>
         </div>
       )}
       {!screening && base && !signal?.base_start && (result.bars.length < 2 || signal) && (
-        <p className="text-sm text-muted">Type {base.type} base. Detected pivot ${fmt(base.pivot)}.</p>
+        <p className="text-sm text-muted">{t('plus.baseLine', { type: base.type, pivot: fmt(base.pivot) })}</p>
       )}
       {!screening && sizing && (
         <div>
-          <h3 className="mb-1 font-semibold">{openPassed ? 'Historical sizing reference' : 'Indicative size for the next open'}</h3>
+          <h3 className="mb-1 font-semibold">{openPassed ? t('plus.sizingHistorical') : t('plus.sizingIndicative')}</h3>
           {!openPassed && (
-            <p className="mb-2 text-sm text-muted">A BUY is conditional on the next opening price being at or below the entry limit. Size uses the reference price.</p>
+            <p className="mb-2 text-sm text-muted">{t('plus.sizingNote')}</p>
           )}
           <dl className="grid grid-cols-2 gap-x-4 gap-y-2 @min-[32rem]/panel:grid-cols-3">
             {[
@@ -233,17 +233,17 @@ function ResultDetail({ result, screening, onApiError }: {
               ['Position risk (EUR)', fmt(sizing.risk_eur)],
             ].map(([name, value]) => (
               <div key={name}>
-                <dt className="text-sm text-muted">{name}<InfoTip name={name} /></dt>
+                <dt className="text-sm text-muted">{displayName(name)}<InfoTip name={name} /></dt>
                 <dd>{value}</dd>
               </div>
             ))}
           </dl>
           {sizing.reason && <p className="mt-2 text-sm text-nd">{label(sizing.reason)}</p>}
-          <p className="mt-2 text-sm text-muted">Portfolio checks require actual positions and available cash.</p>
+          <p className="mt-2 text-sm text-muted">{t('plus.portfolioChecks')}</p>
         </div>
       )}
       {!screening && <PriceChart ticker={result.ticker} bars={result.bars} base={chartBase}
-        level={pivot === undefined ? undefined : { label: 'Pivot', price: pivot }} />}
+        level={pivot === undefined ? undefined : { label: t('plus.pivot'), price: pivot }} />}
       {!screening && result.timing && <TimingDetails timing={result.timing} />}
       {result.scorecard && <ScoreDetails card={result.scorecard} />}
     </div>
@@ -255,21 +255,22 @@ function ResultList({ results, screening, onApiError }: {
   screening: boolean
   onApiError?: (error: unknown) => void
 }) {
+  const { t } = useTranslation()
   const [open, setOpen] = useState<string | null>(null)
   return (
-    <TableViewport label="iGrowth+ results">
+    <TableViewport label={t('plus.tableLabel')}>
       <table role="table" className="reflow-table w-full text-left">
         <thead role="rowgroup" className="border-b border-line text-sm text-muted">
           <tr role="row">
-            <th role="columnheader" scope="col" className="py-2 pr-4 font-normal">Ticker</th>
-            <th role="columnheader" scope="col" className="py-2 pr-4 font-normal">Tier<InfoTip name="Tier" /></th>
-            <th role="columnheader" scope="col" className="py-2 pr-4 text-right font-normal">Score<InfoTip name="Score" /></th>
+            <th role="columnheader" scope="col" className="py-2 pr-4 font-normal">{t('plus.colTicker')}</th>
+            <th role="columnheader" scope="col" className="py-2 pr-4 font-normal">{t('plus.colTier')}<InfoTip name="Tier" /></th>
+            <th role="columnheader" scope="col" className="py-2 pr-4 text-right font-normal">{t('plus.colScore')}<InfoTip name="Score" /></th>
             {!screening && (
               <>
-                <th role="columnheader" scope="col" className="py-2 pr-4 font-normal">Verdict</th>
-                <th role="columnheader" scope="col" className="py-2 pr-4 font-normal">Price levels (USD)<InfoTip name="Price levels" /></th>
-                <th role="columnheader" scope="col" className="py-2 pr-4 font-normal">Signal<InfoTip name="Signal" /></th>
-                <th role="columnheader" scope="col" className="py-2 font-normal">Timing<InfoTip name="Timing" /></th>
+                <th role="columnheader" scope="col" className="py-2 pr-4 font-normal">{t('plus.colVerdict')}</th>
+                <th role="columnheader" scope="col" className="py-2 pr-4 font-normal">{t('plus.colLevels')}<InfoTip name="Price levels" /></th>
+                <th role="columnheader" scope="col" className="py-2 pr-4 font-normal">{t('plus.colSignal')}<InfoTip name="Signal" /></th>
+                <th role="columnheader" scope="col" className="py-2 font-normal">{t('plus.colTiming')}<InfoTip name="Timing" /></th>
               </>
             )}
           </tr>
@@ -288,30 +289,30 @@ function ResultList({ results, screening, onApiError }: {
                   </button>
                 </th>
                 <td role="cell" className={`py-2 pr-4 wrap-anywhere ${tier ? statusColor(tier) : 'text-muted'}`}>
-                  {tier ? label(tier) : r.error ? 'Data error' : 'Excluded'}
+                  {tier ? label(tier) : r.error ? t('plus.dataError') : t('plus.excluded')}
                 </td>
-                <td role="cell" className="py-2 pr-4 text-right"><ColumnCaption>Score</ColumnCaption>{fmt(r.scorecard?.score, 1)}</td>
+                <td role="cell" className="py-2 pr-4 text-right"><ColumnCaption>{t('plus.colScore')}</ColumnCaption>{fmt(r.scorecard?.score, 1)}</td>
                 {!screening && (
                   <>
                     <td role="cell" className="py-2 pr-4">
-                      <ColumnCaption>Verdict</ColumnCaption>
+                      <ColumnCaption>{t('plus.colVerdict')}</ColumnCaption>
                       <VerdictBadge verdict={r.verdict ?? (r.candidate ? 'BUY' : 'NO-BUY')} />
                     </td>
                     <td role="cell" className="py-2 pr-4 tabular-nums">
-                      <ColumnCaption>Price levels (USD)</ColumnCaption>
+                      <ColumnCaption>{t('plus.colLevels')}</ColumnCaption>
                       {r.sizing ? (
                         <>
-                          <span className="block whitespace-nowrap">Entry ≤ {fmt(r.sizing.max_entry)}</span>
-                          <span className="block whitespace-nowrap text-sm text-muted">Stop {fmt(r.sizing.stop)}</span>
+                          <span className="block whitespace-nowrap">{t('plus.entryLimit', { price: fmt(r.sizing.max_entry) })}</span>
+                          <span className="block whitespace-nowrap text-sm text-muted">{t('plus.stop', { price: fmt(r.sizing.stop) })}</span>
                         </>
                       ) : <span className="text-muted">N/D</span>}
                     </td>
                     <td role="cell" className="py-2 pr-4 wrap-anywhere">
-                      <ColumnCaption>Signal</ColumnCaption>
-                      {r.signal ? label(r.signal.kind) : <span className="text-muted">None</span>}
+                      <ColumnCaption>{t('plus.colSignal')}</ColumnCaption>
+                      {r.signal ? label(r.signal.kind) : <span className="text-muted">{t('plus.none')}</span>}
                     </td>
                     <td role="cell" className="py-2 wrap-anywhere">
-                      <ColumnCaption>Timing</ColumnCaption>
+                      <ColumnCaption>{t('plus.colTiming')}</ColumnCaption>
                       {r.timing ? (
                         <><span className={phaseColor(r.timing.phase)}>{label(r.timing.phase)}</span>{' '}
                           <span className="text-sm text-muted tabular-nums">{fmt(r.timing.score, 0)}</span></>
@@ -344,6 +345,7 @@ export function PlusResults({
   screening?: boolean
   onApiError?: (error: unknown) => void
 }) {
+  const { t } = useTranslation()
   const byTicker = new Map(run.results.map((result) => [result.ticker, result]))
   const shortlist = run.shortlist.flatMap((ticker) => byTicker.get(ticker) ?? [])
   const selected = new Set(run.shortlist)
@@ -353,26 +355,26 @@ export function PlusResults({
   const indexes = Object.entries(run.indexes_above_sma ?? {})
   const sample = Object.entries(run.sample)
   return (
-    <Panel title={screening ? 'iGrowth+ shortlist' : 'iGrowth+ analysis'} aside={`${source} · Weights ${run.weights_version} · ${run.as_of}`}>
+    <Panel title={screening ? t('plus.shortlist') : t('plus.analysis')} aside={t('plus.weights', { source, version: run.weights_version, asOf: run.as_of })}>
       {screening ? (
-        <p className="mb-4 text-sm text-muted">{run.universe_size} stocks checked for growth, quality, and valuation.</p>
+        <p className="mb-4 text-sm text-muted">{t('plus.checked', { n: run.universe_size })}</p>
       ) : (
         <dl className="mb-4 flex flex-wrap gap-x-8 gap-y-2">
           <div>
-            <dt className="text-sm text-muted">Market regime<InfoTip name="Market regime" /></dt>
+            <dt className="text-sm text-muted">{t('plus.regime')}<InfoTip name="Market regime" /></dt>
             <dd className="font-semibold">{run.regime ? label(run.regime) : 'N/D'}</dd>
           </div>
           <div>
-            <dt className="text-sm text-muted">{indexes.length ? 'Indexes above SMA' : 'Breadth'}</dt>
+            <dt className="text-sm text-muted">{indexes.length ? t('plus.indexesAbove') : t('plus.breadth')}</dt>
             <dd className="font-semibold">
               {indexes.length && run.breadth !== null
-                ? `${indexes.filter(([, above]) => above === true).length} of ${indexes.length}`
+                ? t('plus.indexesValue', { n: indexes.filter(([, above]) => above === true).length, total: indexes.length })
                 : pct(run.breadth === null ? null : run.breadth * 100)}
             </dd>
           </div>
           <div>
-            <dt className="text-sm text-muted">Liquid universe</dt>
-            <dd className="font-semibold">{run.liquid_count} of {run.universe_size} evaluated</dd>
+            <dt className="text-sm text-muted">{t('plus.liquid')}</dt>
+            <dd className="font-semibold">{t('plus.liquidValue', { n: run.liquid_count, total: run.universe_size })}</dd>
           </div>
         </dl>
       )}
@@ -381,15 +383,15 @@ export function PlusResults({
           {indexes.map(([name, above]) => (
             <div key={name}>
               <dt className="text-sm text-muted">{name}</dt>
-              <dd>{above === null ? 'N/D' : above ? 'Above SMA' : 'At or below SMA'}</dd>
+              <dd>{above === null ? 'N/D' : above ? t('plus.aboveSma') : t('plus.belowSma')}</dd>
             </div>
           ))}
         </dl>
       )}
       {sample.length > 0 && (
         <details className="mb-5 text-sm">
-          <summary className="cursor-pointer rounded-sm py-2 font-semibold text-teal-tint">Sample composition</summary>
-          <p className="max-w-[65ch] text-muted">Relative valuation uses eligible stocks from this Finviz sample.<InfoTip name="Sample composition" /></p>
+          <summary className="cursor-pointer rounded-sm py-2 font-semibold text-teal-tint">{t('plus.sample')}</summary>
+          <p className="max-w-[65ch] text-muted">{t('plus.sampleNote')}<InfoTip name="Sample composition" /></p>
           <ul className="my-2 grid gap-x-4 gap-y-1 sm:grid-cols-3 md:grid-cols-4">
             {sample.map(([ticker, band]) => (
               <li key={ticker}>{ticker} <span className="text-muted">{band}</span></li>
@@ -399,19 +401,19 @@ export function PlusResults({
       )}
       {run.coverage_errors.length > 0 && (
         <details className="mb-4 text-sm text-nd">
-          <summary className="cursor-pointer rounded-sm py-2">Data coverage gaps ({run.coverage_errors.length})</summary>
+          <summary className="cursor-pointer rounded-sm py-2">{t('plus.gaps', { n: run.coverage_errors.length })}</summary>
           <ul className="list-disc space-y-1 pl-5 text-muted">
             {run.coverage_errors.map((error) => <li key={error}>{error}</li>)}
           </ul>
         </details>
       )}
       {results.length > 0 ? <ResultList results={results} screening={screening} onApiError={onApiError} /> : (
-        <Message kind="info">{screening ? 'The shortlist is empty for this run.' : 'No tickers were evaluated.'}</Message>
+        <Message kind="info">{screening ? t('plus.emptyShortlist') : t('plus.emptyRun')}</Message>
       )}
       {other.length > 0 && (
         <details className="mt-4">
           <summary className="cursor-pointer rounded-sm py-2 font-semibold text-teal-tint">
-            Other evaluated stocks ({other.length})
+            {t('plus.others', { n: other.length })}
           </summary>
           <ResultList results={other} screening />
         </details>

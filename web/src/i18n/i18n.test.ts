@@ -15,3 +15,21 @@ describe('translations', () => {
     expect(italian.disclaimer).toMatch(/non è consulenza finanziaria/)
   })
 })
+
+// Every literal key passed to t() / i18nKey in the sources must exist in the English table.
+const sources = import.meta.glob('../**/*.{ts,tsx}', { query: '?raw', import: 'default', eager: true }) as Record<string, string>
+
+describe('translation keys used in the sources', () => {
+  it('all exist', () => {
+    const lookup = (key: string) => key.split('.').reduce<unknown>((o, k) => (o as Record<string, unknown> | undefined)?.[k], en)
+    const missing: string[] = []
+    for (const [path, text] of Object.entries(sources)) {
+      if (path.includes('.test.') || path.includes('/i18n/')) continue
+      for (const [, key] of text.matchAll(/\b(?:t\(|i18nKey=)\s*['"]([a-zA-Z]+\.[A-Za-z_]+)['"]/g)) {
+        if (typeof lookup(key) !== 'string' && typeof lookup(`${key}_other`) !== 'string') missing.push(`${path}: ${key}`)
+      }
+    }
+    expect(Object.keys(sources).length).toBeGreaterThan(10)
+    expect(missing).toEqual([])
+  })
+})
