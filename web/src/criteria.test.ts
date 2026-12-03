@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest'
 
-import { criterionInfo, ruleNames, termInfo } from './criteria'
+import { criterionInfo, displayName, ruleNames, termInfo } from './criteria'
 
 // Names produced by src/ilovestock/rules (iGrowth Picking), for both growth bases.
 const picking = [
@@ -31,3 +31,21 @@ it('explains the iGrowth+ columns and every entry check', () => {
   expect(termInfo('Timing')).toContain('Avoid')
 })
 
+
+// Every key in the two tests above must also read in Italian: the fallback would hide a missing translation.
+it('translates every explanation and name to Italian', async () => {
+  const { default: i18n } = await import('./i18n')
+  const termKeys = ['Tier', 'Score', 'Signal', 'Timing', 'Rules', 'RISK_OFF', 'STOP_TOO_WIDE', 'Op. margin Δ (1y)', 'Sample composition']
+  const keys = [...picking, ...Object.keys(ruleNames)]
+  const english = Object.fromEntries([...keys, ...termKeys].map((key) => [key, criterionInfo(key) ?? termInfo(key)]))
+  await i18n.changeLanguage('it')
+  try {
+    for (const key of [...keys, ...termKeys]) {
+      expect(criterionInfo(key) ?? termInfo(key), key).not.toBe(english[key])
+    }
+    expect(displayName('Sales growth QOQ')).toBe('Crescita delle vendite QOQ')
+    expect(displayName('G-01')).toBe('Crescita dei ricavi')
+  } finally {
+    await i18n.changeLanguage('en')
+  }
+})

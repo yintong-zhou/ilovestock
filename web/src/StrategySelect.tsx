@@ -53,11 +53,11 @@ export function MethodSelects({ methods, onChange, busy, screening = false }: {
   const growthOptions = growthKeys.map((value) => ({ value, label: growthBasisLabels[value] }))
   return (
     <>
-      <Field label={t('strategy.entryPoint')} hint={screening ? t('strategy.entryHint') : undefined}>
+      <Field label={t('strategy.entryPoint')} info="Entry point" hint={screening ? t('strategy.entryHint') : undefined}>
         <Dropdown value={methods.entry_mode} options={entryOptions} disabled={busy}
           placeholder={t('strategy.useDefault')} onChange={(entry_mode) => onChange({ entry_mode })} />
       </Field>
-      <Field label={t('strategy.growthBasis')}>
+      <Field label={t('strategy.growthBasis')} info="Growth basis">
         <Dropdown value={methods.growth_basis} options={growthOptions} disabled={busy}
           placeholder={t('strategy.useDefault')} onChange={(growth_basis) => onChange({ growth_basis })} />
       </Field>

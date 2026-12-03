@@ -1,3 +1,5 @@
+import { useTranslation } from 'react-i18next'
+
 import { ColumnCaption, TableViewport, VerdictBadge } from './components'
 import { when } from './format'
 import { savedStrategyLabel } from './strategy'
@@ -7,15 +9,16 @@ export default function AnalysisSummaryTable({ rows, showTicker = true }: {
   rows: (HistoryRow | ArchivedAnalysis)[]
   showTicker?: boolean
 }) {
+  const { t } = useTranslation()
   return (
-    <TableViewport label="Analysis summaries">
+    <TableViewport label={t('ui.summaries')}>
       <table role="table" className="reflow-table w-full text-left text-sm">
         <thead role="rowgroup" className="text-muted">
           <tr role="row" className="border-b border-line">
-            {showTicker && <th role="columnheader" scope="col" className="py-2 pr-4 font-normal">Ticker</th>}
-            <th role="columnheader" scope="col" className="py-2 pr-4 font-normal">Strategy</th>
-            <th role="columnheader" scope="col" className="py-2 pr-4 font-normal">Result</th>
-            <th role="columnheader" scope="col" className="py-2 font-normal">Analyzed</th>
+            {showTicker && <th role="columnheader" scope="col" className="py-2 pr-4 font-normal">{t('common.ticker')}</th>}
+            <th role="columnheader" scope="col" className="py-2 pr-4 font-normal">{t('ui.strategy')}</th>
+            <th role="columnheader" scope="col" className="py-2 pr-4 font-normal">{t('ui.result')}</th>
+            <th role="columnheader" scope="col" className="py-2 font-normal">{t('ui.analyzed')}</th>
           </tr>
         </thead>
         <tbody role="rowgroup">
@@ -30,11 +33,11 @@ export default function AnalysisSummaryTable({ rows, showTicker = true }: {
               )}
               <td role="cell" className="py-3 pr-4 font-semibold">{savedStrategyLabel(row.profile)}</td>
               <td role="cell" className="py-3 pr-4">
-                <ColumnCaption>Result</ColumnCaption>
+                <ColumnCaption>{t('ui.result')}</ColumnCaption>
                 {row.profile === 'current' ? <VerdictBadge verdict={row.verdict} /> : row.outcome}
               </td>
               <td role="cell" data-full={!showTicker || undefined} className="py-3 whitespace-nowrap text-muted">
-                <ColumnCaption>Analyzed</ColumnCaption><time dateTime={row.analyzed_at}>{when(row.analyzed_at)}</time>
+                <ColumnCaption>{t('ui.analyzed')}</ColumnCaption><time dateTime={row.analyzed_at}>{when(row.analyzed_at)}</time>
               </td>
             </tr>
           ))}
