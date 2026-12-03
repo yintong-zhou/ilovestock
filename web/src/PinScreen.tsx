@@ -1,4 +1,5 @@
 import { type FormEvent, type ReactNode, useState } from 'react'
+import { Trans, useTranslation } from 'react-i18next'
 
 import { ApiError, api } from './api'
 import { Button, Field, inputClass, Message } from './components'
@@ -21,6 +22,7 @@ function Card({ title, children, onSubmit }: { title: string; children: ReactNod
 }
 
 export default function PinScreen({ mode, onUnlocked }: { mode: 'setup' | 'unlock'; onUnlocked: () => void }) {
+  const { t } = useTranslation()
   const [pin, setPin] = useState('')
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
@@ -28,10 +30,9 @@ export default function PinScreen({ mode, onUnlocked }: { mode: 'setup' | 'unloc
   // The PIN is set in the terminal, so no other program on this computer can claim the app first.
   if (mode === 'setup')
     return (
-      <Card title="No PIN set">
+      <Card title={t('pin.noneTitle')}>
         <p className="mt-2 text-muted">
-          The PIN is set in the terminal. Stop the server and run{' '}
-          <code className="text-text">ilovestock serve</code> again: it asks for a PIN (4 to 8 digits).
+          <Trans i18nKey="pin.noneBody" values={{ cmd: 'ilovestock serve' }} components={{ code: <code className="text-text" /> }} />
         </p>
       </Card>
     )
@@ -46,7 +47,7 @@ export default function PinScreen({ mode, onUnlocked }: { mode: 'setup' | 'unloc
     } catch (err) {
       // 401 = wrong PIN, 422 = not 4-8 digits; 429 (throttled) and network errors keep their text
       const wrong = err instanceof ApiError && (err.status === 401 || err.status === 422)
-      setError(wrong ? 'Wrong PIN. Try again.' : (err as Error).message)
+      setError(wrong ? t('pin.wrong') : (err as Error).message)
       setPin('')
     } finally {
       setBusy(false)
@@ -54,9 +55,9 @@ export default function PinScreen({ mode, onUnlocked }: { mode: 'setup' | 'unloc
   }
 
   return (
-    <Card title="Enter your PIN" onSubmit={submit}>
+    <Card title={t('pin.enter')} onSubmit={submit}>
       <div className="mt-4">
-        <Field label="PIN">
+        <Field label={t('pin.title')}>
           <input
             className={pinInput}
             type="password"
@@ -71,11 +72,10 @@ export default function PinScreen({ mode, onUnlocked }: { mode: 'setup' | 'unloc
       </div>
       {error && <Message kind="error">{error}</Message>}
       <Button type="submit" disabled={busy || !pin} className="mt-6 w-full">
-        Unlock
+        {t('pin.unlock')}
       </Button>
       <p className="mt-6 text-sm text-muted">
-        Forgot the PIN? In the desktop app, use the menu iLoveStock &gt; Reset PIN. Otherwise run{' '}
-        <code className="text-text">ilovestock pin reset</code> in a terminal.
+        <Trans i18nKey="pin.forgot" values={{ cmd: 'ilovestock pin reset' }} components={{ code: <code className="text-text" /> }} />
       </p>
     </Card>
   )
