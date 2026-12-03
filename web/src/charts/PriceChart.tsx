@@ -1,4 +1,5 @@
 import { motion, useReducedMotion } from 'motion/react'
+import { useTranslation } from 'react-i18next'
 
 import { fmt } from '../format'
 import type { PriceBar } from '../types'
@@ -10,6 +11,7 @@ export function PriceChart({ ticker, bars, level, base }: {
   level?: { label: string; price: number }
   base?: { type: number; start: string; end: string }
 }) {
+  const { t } = useTranslation()
   const reduceMotion = useReducedMotion()
   if (!bars || bars.length < 2) return null
   const baseStart = base?.start
@@ -32,7 +34,7 @@ export function PriceChart({ ticker, bars, level, base }: {
   return (
     <figure>
       <div className="grid h-36 grid-cols-[minmax(0,1fr)_auto] rounded-sm border border-line bg-well @min-[28rem]/panel:h-40" role="img"
-        aria-label={`${ticker} daily closing prices in US dollars. The caption lists the plotted dates and levels.`}>
+        aria-label={t('chart.priceLabel', { ticker })}>
         <svg viewBox={`0 0 ${width} ${height}`} preserveAspectRatio="none" className="block size-full" aria-hidden="true">
           {hasBase && (
             <rect x={points[start].x} y={pad} width={points[stop].x - points[start].x} height={height - 2 * pad}
@@ -56,10 +58,10 @@ export function PriceChart({ ticker, bars, level, base }: {
         </div>
       </div>
       <figcaption className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-sm text-muted">
-        <span>Close ${fmt(first.close)} on {first.date} to ${fmt(last.close)} on {last.date}</span>
-        {level && <span>{level.label} ${fmt(level.price)} (dashed)</span>}
+        <span>{t('chart.closeRange', { from: fmt(first.close), fromDate: first.date, to: fmt(last.close), toDate: last.date })}</span>
+        {level && <span>{t('chart.levelDashed', { label: level.label, price: fmt(level.price) })}</span>}
         {hasBase && (
-          <span>Shaded type {base?.type} base from {baseStart} to {baseEnd}</span>
+          <span>{t('chart.baseShaded', { type: base?.type, from: baseStart, to: baseEnd })}</span>
         )}
       </figcaption>
     </figure>

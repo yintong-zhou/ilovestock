@@ -1,4 +1,5 @@
 import { type FormEvent, useState } from 'react'
+import { useTranslation } from 'react-i18next'
 
 import { api } from '../api'
 import { PriceChart } from '../charts/PriceChart'
@@ -33,13 +34,14 @@ function fundamentalRules(r: TickerAnalysis) {
 }
 
 function Detail({ r, onApiError }: { r: TickerAnalysis; onApiError: (e: unknown) => void }) {
+  const { t } = useTranslation()
   return (
     <div className="border-t border-line bg-canvas/40 p-3 sm:p-5">
       <div className="mb-6 flex flex-wrap items-center gap-4">
         <h3 className="font-heading text-xl font-bold">{r.ticker}</h3>
         <VerdictBadge verdict={r.verdict} />
         <span className="text-sm text-muted">
-          Prices as of {r.data_date ?? 'N/D'}, fundamentals as of {r.fundamentals_date ?? 'N/D'}
+          {t('analysis.prices', { prices: r.data_date ?? 'N/D', fundamentals: r.fundamentals_date ?? 'N/D' })}
         </span>
         <span className="ml-auto flex flex-wrap items-center gap-2">
           <WatchButton ticker={r.ticker} onApiError={onApiError} />
@@ -47,16 +49,16 @@ function Detail({ r, onApiError }: { r: TickerAnalysis; onApiError: (e: unknown)
         </span>
       </div>
       {r.error ? (
-        <Message kind="error">Data error: {r.error}</Message>
+        <Message kind="error">{t('analysis.dataError', { error: r.error })}</Message>
       ) : (
         <div className="grid gap-6 @min-[64rem]/panel:grid-cols-[minmax(0,1fr)_20rem]">
           <div className="flex min-w-0 flex-col gap-6">
             <PriceChart ticker={r.ticker} bars={r.bars}
-              level={r.plan ? { label: 'Entry', price: r.plan.entry } : undefined} />
+              level={r.plan ? { label: t('analysis.entry'), price: r.plan.entry } : undefined} />
             {r.reasons.length > 0 && (
               <div>
                 <h3 className="mb-2 font-semibold text-muted">
-                  {r.verdict === 'BUY*' ? 'BUY* (incomplete data): N/D allowed' : 'Why not BUY'}
+                  {r.verdict === 'BUY*' ? t('analysis.incomplete') : t('analysis.whyNot')}
                 </h3>
                 <ul className="list-disc space-y-1 pl-5">
                   {r.reasons.map((reason) => (
@@ -65,8 +67,8 @@ function Detail({ r, onApiError }: { r: TickerAnalysis; onApiError: (e: unknown)
                 </ul>
               </div>
             )}
-            <CriteriaTable title="Fundamental" items={fundamentalRules(r)} quality={r.quality} />
-            <CriteriaTable title="Technical" items={r.technical} />
+            <CriteriaTable title={t('analysis.fundamental')} items={fundamentalRules(r)} quality={r.quality} />
+            <CriteriaTable title={t('analysis.technical')} items={r.technical} />
           </div>
           {r.plan && <PlanDetails plan={r.plan} />}
         </div>
@@ -90,6 +92,7 @@ export default function Analysis({
   job: Run<AnalyzeOut>
   onApiError: (e: unknown) => void
 }) {
+  const { t } = useTranslation()
   const [tickers, setTickers] = useState(initialTickers.split(',').join(' '))
   const [finvizUrl, setFinvizUrl] = useState('')
   const [allowMissing, setAllowMissing] = useState(false)
@@ -112,26 +115,28 @@ export default function Analysis({
     ))
   }
 
-  const cols = ['Ticker', 'Verdict', 'Rules', 'Entry', 'Stop', 'Target', 'Shares']
+  // English names key the info popovers; the visible header is translated.
+  const cols = [['Ticker', t('common.ticker')], ['Verdict', t('analysis.colVerdict')], ['Rules', t('analysis.colRules')],
+    ['Entry', t('analysis.entry')], ['Stop', t('analysis.colStop')], ['Target', t('analysis.colTarget')], ['Shares', t('analysis.colShares')]]
   return (
     <>
-      <PageHeader title="Analysis" aside={run && (
+      <PageHeader title={t('nav.analysis')} aside={run && (
         <>
-          <div>Data as of {run.improved?.as_of ?? run.data_date}</div>
+          <div>{t('analysis.dataAsOf', { date: run.improved?.as_of ?? run.data_date })}</div>
           {run.methods && <div>{entryModeLabels[run.methods.entry_mode]} · {growthBasisLabels[run.methods.growth_basis]}</div>}
         </>
       )}>
-        Checks US tickers against the selected strategy and builds a trade plan when data is available.
+        {t('analysis.subtitle')}
       </PageHeader>
 
       <Panel>
         <form onSubmit={submit} className="flex flex-col gap-6">
           <div className="form-grid @min-[28rem]/panel:grid-cols-2">
-            <Field label="Tickers" hint="Separate with spaces or commas">
+            <Field label={t('analysis.tickers')} hint={t('analysis.tickersHint')}>
               <input className={inputClass} placeholder="HZO NIO" value={tickers}
                 onChange={(e) => setTickers(e.target.value)} />
             </Field>
-            <Field label="Finviz screener URL" hint="Optional: copy it from Finviz after setting the filters">
+            <Field label={t('analysis.finvizUrl')} hint={t('analysis.finvizHint')}>
               <input className={inputClass} placeholder="https://finviz.com/screener.ashx?..." value={finvizUrl}
                 onChange={(e) => setFinvizUrl(e.target.value)} />
             </Field>
@@ -147,28 +152,28 @@ export default function Analysis({
             <label className="flex items-start gap-2 text-sm leading-5">
               <input type="checkbox" className="mt-0.5 size-4 shrink-0 accent-teal" checked={allowMissing}
                 onChange={(e) => setAllowMissing(e.target.checked)} />
-              Missing fundamental data (N/D) does not block: verdict BUY* (incomplete data)
+              {t('analysis.allowMissing')}
             </label>
           )}
           <Button type="submit" className="touch-action self-start" disabled={busy || !defaultReady || (!tickers.trim() && !finvizUrl.trim())}>
-            {busy ? 'Analyzing…' : 'Analyze'}
+            {busy ? t('analysis.analyzing') : t('analysis.analyze')}
           </Button>
         </form>
         <JobProgress key={id} job="analyze" runId={id} stopping={stopping} onStop={stop} />
-        {stopped && <Message kind="info">Analysis stopped.</Message>}
+        {stopped && <Message kind="info">{t('analysis.stopped')}</Message>}
         {error && <Message kind="error">{error}</Message>}
       </Panel>
 
       {run?.improved && <PlusResults run={run.improved} onApiError={onApiError} />}
       {run && !run.improved && (
-        <Panel title={`${profileLabels[run.profile ?? 'current']} · ${run.results.length} tickers analyzed`} aside={<RuleLegend />}>
-          <TableViewport label="Analysis results">
+        <Panel title={t('analysis.title', { strategy: profileLabels[run.profile ?? 'current'], n: run.results.length })} aside={<RuleLegend />}>
+          <TableViewport label={t('analysis.tableLabel')}>
             <table role="table" className="reflow-table w-full text-left">
               <thead role="rowgroup" className="text-sm text-muted">
                 <tr role="row" className="border-b border-line">
-                  {cols.map((h, i) => (
+                  {cols.map(([h, label], i) => (
                     <th key={h} role="columnheader" scope="col" className={`py-3 pr-4 font-normal last:pr-0 ${i >= 3 ? 'text-right' : ''}`}>
-                      {h}<InfoTip name={h} />
+                      {label}<InfoTip name={h} />
                     </th>
                   ))}
                 </tr>
@@ -197,15 +202,15 @@ export default function Analysis({
                         <VerdictBadge verdict={r.verdict} />
                       </td>
                       <td role="cell" data-full className="py-3 pr-4">
-                        <ColumnCaption>Rules</ColumnCaption>
+                        <ColumnCaption>{t('analysis.colRules')}</ColumnCaption>
                         {r.error ? (
-                          <span className="text-sm text-fail">Data error</span>
+                          <span className="text-sm text-fail">{t('analysis.noData')}</span>
                         ) : (
                           <RuleMatrix fundamental={fundamentalRules(r)} technical={r.technical} />
                         )}
                       </td>
                       <td role="cell" className="py-3 pr-4 text-right">
-                        <ColumnCaption>Entry</ColumnCaption>
+                        <ColumnCaption>{t('analysis.entry')}</ColumnCaption>
                         {fmt(r.plan?.entry)}
                         {r.plan?.setup_date && (
                           <time className="block text-sm whitespace-nowrap text-muted" dateTime={r.plan.setup_date}>
@@ -213,9 +218,9 @@ export default function Analysis({
                           </time>
                         )}
                       </td>
-                      <td role="cell" className="py-3 pr-4 text-right"><ColumnCaption>Stop</ColumnCaption>{fmt(r.plan?.stop)}</td>
-                      <td role="cell" className="py-3 pr-4 text-right"><ColumnCaption>Target</ColumnCaption>{fmt(r.plan?.target)}</td>
-                      <td role="cell" className="py-3 text-right"><ColumnCaption>Shares</ColumnCaption>{r.plan?.shares ?? 'N/D'}</td>
+                      <td role="cell" className="py-3 pr-4 text-right"><ColumnCaption>{t('analysis.colStop')}</ColumnCaption>{fmt(r.plan?.stop)}</td>
+                      <td role="cell" className="py-3 pr-4 text-right"><ColumnCaption>{t('analysis.colTarget')}</ColumnCaption>{fmt(r.plan?.target)}</td>
+                      <td role="cell" className="py-3 text-right"><ColumnCaption>{t('analysis.colShares')}</ColumnCaption>{r.plan?.shares ?? 'N/D'}</td>
                     </tr>
                     {isOpen && (
                       <tr role="row" className="reflow-detail">
@@ -234,9 +239,9 @@ export default function Analysis({
 
       {run && (
         <footer className="space-y-1 text-sm text-muted">
-          <p>{run.disclaimer} Recheck entry and stop on the live price before trading.</p>
+          <p>{t('analysis.footer', { disclaimer: run.disclaimer })}</p>
           {run.sources.map((s) => (
-            <p key={s}>Source: {s}</p>
+            <p key={s}>{t('analysis.source', { source: s })}</p>
           ))}
           <p>{run.finviz_warning}</p>
         </footer>

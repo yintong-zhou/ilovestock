@@ -1,8 +1,9 @@
 import { motion, useReducedMotion } from 'motion/react'
 import { type ButtonHTMLAttributes, cloneElement, type ReactElement, type ReactNode, useEffect, useId, useState } from 'react'
+import { useTranslation } from 'react-i18next'
 
 import { api } from './api'
-import { criterionInfo, termInfo } from './criteria'
+import { criterionInfo, displayName, termInfo } from './criteria'
 import { fmt, progressLabels, qualityText } from './format'
 import type { CriterionResult, Progress, Quality, Running, Status, TradePlan, Verdict } from './types'
 
@@ -42,11 +43,12 @@ export function TableViewport({ label, children }: { label: string; children: Re
 
 /** An "i" button that opens a short explanation of a criterion or term. Shows nothing for unknown names. */
 export function InfoTip({ name, text = criterionInfo(name) ?? termInfo(name) }: { name: string; text?: string }) {
+  const { t } = useTranslation()
   const id = useId()
   if (!text) return null
   return (
     <>
-      <button type="button" popoverTarget={id} aria-label={`About ${name}`} className="info-tip"
+      <button type="button" popoverTarget={id} aria-label={t('ui.about', { name: displayName(name) })} className="info-tip"
         onClick={(event) => {
           event.stopPropagation() // rows that open on click must stay put
           const tip = document.getElementById(id)
@@ -76,7 +78,7 @@ export function InfoTip({ name, text = criterionInfo(name) ?? termInfo(name) }: 
         </svg>
       </button>
       <div id={id} popover="auto" className="info-popover" onClick={(event) => event.stopPropagation()}>
-        <strong className="block text-text">{name}</strong>
+        <strong className="block text-text">{displayName(name)}</strong>
         {text}
       </div>
     </>
@@ -109,6 +111,7 @@ export function Button({
 
 /** Adds or removes one ticker. Reads the list itself, so any page can show it. */
 export function WatchButton({ ticker, onApiError }: { ticker: string; onApiError: (e: unknown) => void }) {
+  const { t } = useTranslation()
   const [list, setList] = useState<string[] | null>(null)
   const [error, setError] = useState('')
 
@@ -133,7 +136,7 @@ export function WatchButton({ ticker, onApiError }: { ticker: string; onApiError
   return (
     <span className="inline-flex items-center gap-2">
       <Button variant="quiet" className="h-8 px-3 text-sm" disabled={list === null} onClick={toggle}>
-        {watched ? 'Remove from watchlist' : 'Add to watchlist'}
+        {watched ? t('ui.watchRemove') : t('ui.watchAdd')}
       </Button>
       {error && <span role="alert" className="text-sm text-fail">{error}</span>}
     </span>
@@ -141,17 +144,19 @@ export function WatchButton({ ticker, onApiError }: { ticker: string; onApiError
 }
 
 export function RecordPurchaseLink({ ticker }: { ticker: string }) {
+  const { t } = useTranslation()
   return (
     <a className="touch-action inline-flex min-h-9 items-center rounded-sm border border-line px-3 text-sm font-semibold text-text hover:border-muted hover:bg-surface-hover"
       href={`#portfolio/${encodeURIComponent(ticker)}`}>
-      Record purchase
+      {t('ui.recordPurchase')}
     </a>
   )
 }
 
-export function Field({ label, hint, children }: {
+export function Field({ label, hint, info, children }: {
   label: string
   hint?: string
+  info?: string // English key of the explanation when the label is translated
   children: ReactElement<{ id?: string; 'aria-describedby'?: string }>
 }) {
   const fieldId = useId()
@@ -159,10 +164,10 @@ export function Field({ label, hint, children }: {
   const descriptionId = hint ? `${fieldId}-hint` : undefined
   return (
     <div className="form-field">
-      {termInfo(label) ? (
+      {termInfo(info ?? label) ? (
         <div className="flex items-center">
           <label htmlFor={id} className="text-sm leading-5 font-semibold">{label}</label>
-          <InfoTip name={label} />
+          <InfoTip name={info ?? label} />
         </div>
       ) : (
         <label htmlFor={id} className="text-sm leading-5 font-semibold">{label}</label>
@@ -192,6 +197,7 @@ export function JobProgress({ job, runId, stopping, onStop }: {
   stopping: boolean
   onStop: () => void
 }) {
+  const { t } = useTranslation()
   const reduceMotion = useReducedMotion()
   const [step, setStep] = useState<Progress | null>(null)
   const [now, setNow] = useState(() => Date.now() / 1000)
@@ -229,7 +235,7 @@ export function JobProgress({ job, runId, stopping, onStop }: {
 
   const stop = runId && (
     <Button type="button" variant="quiet" disabled={!step || stopping} onClick={onStop}>
-      {stopping ? 'Stopping…' : 'Stop'}
+      {stopping ? t('ui.stopping') : t('ui.stop')}
     </Button>
   )
   if (!step) return stop ? <div className="mt-4 flex justify-end">{stop}</div> : null
@@ -241,7 +247,7 @@ export function JobProgress({ job, runId, stopping, onStop }: {
         <div className="mb-2 flex justify-between gap-4 text-sm">
           <span className="min-w-0 break-words">{step.text}</span>
           {pct === null ? (
-            <span className="shrink-0 text-muted">In progress</span>
+            <span className="shrink-0 text-muted">{t('ui.inProgress')}</span>
           ) : (
             <span className="font-semibold text-teal-tint">{pct}%</span>
           )}
@@ -284,7 +290,7 @@ const cells = (items: CriterionResult[]) =>
   items.map((c) => (
     <span
       key={c.name}
-      title={`${c.name}: ${c.status}${c.value === null ? '' : ` (${c.value})`}${criterionInfo(c.name) ? `
+      title={`${displayName(c.name)}: ${c.status}${c.value === null ? '' : ` (${c.value})`}${criterionInfo(c.name) ? `
 ${criterionInfo(c.name)}` : ''}`}
       className={`size-2 rounded-[2px] ${STATUS_FILL[c.status]}`}
     />
@@ -292,7 +298,8 @@ ${criterionInfo(c.name)}` : ''}`}
 
 /** One cell per rule, fundamental then technical: the method at a glance. */
 export function RuleMatrix({ fundamental, technical }: { fundamental: CriterionResult[]; technical: CriterionResult[] }) {
-  const label = `Fundamental ${passed(fundamental)} of ${fundamental.length} pass, technical ${passed(technical)} of ${technical.length} pass`
+  const { t } = useTranslation()
+  const label = t('ui.matrixLabel', { fp: passed(fundamental), ft: fundamental.length, tp: passed(technical), tt: technical.length })
   return (
     <span role="img" aria-label={label} className="inline-flex flex-wrap items-center gap-x-2 gap-y-1">
       {fundamental.length > 0 && <span className="flex flex-wrap gap-0.5 sm:gap-1">{cells(fundamental)}</span>}
@@ -303,8 +310,9 @@ export function RuleMatrix({ fundamental, technical }: { fundamental: CriterionR
 
 /** One group of rules and how many pass, e.g. "6/7". */
 export function RuleGroup({ title, items }: { title: string; items: CriterionResult[] }) {
+  const { t } = useTranslation()
   return (
-    <span role="img" aria-label={`${title} ${passed(items)} of ${items.length} pass`} className="inline-flex items-center gap-2">
+    <span role="img" aria-label={t('ui.groupLabel', { title, passed: passed(items), n: items.length })} className="inline-flex items-center gap-2">
       <span className="flex gap-1">{cells(items)}</span>
       <span className="text-sm text-muted">
         {passed(items)}/{items.length}
@@ -335,6 +343,7 @@ export function CriteriaTable({
   items: CriterionResult[]
   quality?: Quality | null // shown last, outside the criteria: never part of the verdict
 }) {
+  const { t } = useTranslation()
   return (
     <div>
       <h3 className="mb-2 font-semibold text-muted">{title}</h3>
@@ -349,29 +358,29 @@ export function CriteriaTable({
           </colgroup>
           <thead role="rowgroup" className="text-muted">
             <tr role="row" className="border-b border-line">
-              {['Criterion', 'Value', 'Threshold', 'Status', 'Note'].map((label, index) => (
+              {['colCriterion', 'colValue', 'colThreshold', 'colStatus', 'colNote'].map((label, index) => (
                 <th key={label} role="columnheader" scope="col"
-                  className={`py-2 font-normal not-last:pr-4 ${index === 1 ? 'text-right' : ''}`}>{label}</th>
+                  className={`py-2 font-normal not-last:pr-4 ${index === 1 ? 'text-right' : ''}`}>{t(`ui.${label}`)}</th>
               ))}
             </tr>
           </thead>
           <tbody role="rowgroup">
             {items.map((c) => (
               <tr key={c.name} role="row" className="border-b border-line/60 align-top last:border-0">
-                <th role="rowheader" scope="row" className="py-2 pr-4 font-semibold">{c.name}<InfoTip name={c.name} /></th>
-                <td role="cell" className="py-2 pr-4 text-right wrap-anywhere"><ColumnCaption>Value</ColumnCaption>{c.value ?? 'N/D'}</td>
-                <td role="cell" className="py-2 pr-4 text-muted"><ColumnCaption>Threshold</ColumnCaption>{c.threshold}</td>
+                <th role="rowheader" scope="row" className="py-2 pr-4 font-semibold">{displayName(c.name)}<InfoTip name={c.name} /></th>
+                <td role="cell" className="py-2 pr-4 text-right wrap-anywhere"><ColumnCaption>{t('ui.colValue')}</ColumnCaption>{c.value ?? 'N/D'}</td>
+                <td role="cell" className="py-2 pr-4 text-muted"><ColumnCaption>{t('ui.colThreshold')}</ColumnCaption>{c.threshold}</td>
                 <td role="cell" className="py-2 pr-4"><StatusText status={c.status} /></td>
                 <td role="cell" data-full className="py-2 text-muted">{c.note}</td>
               </tr>
             ))}
             {quality && (
               <tr role="row" className="align-top">
-                <th role="rowheader" scope="row" className="py-2 pr-4 font-semibold">Quality<InfoTip name="Quality" /></th>
-                <td role="cell" className="py-2 pr-4 text-right wrap-anywhere"><ColumnCaption>Value</ColumnCaption>{qualityText(quality)}</td>
-                <td role="cell" className="py-2 pr-4 text-muted"><ColumnCaption>Threshold</ColumnCaption>—</td>
-                <td role="cell" className="py-2 pr-4 font-semibold text-teal-tint">INFO</td>
-                <td role="cell" data-full className="py-2 text-muted">Informative, does not change the verdict</td>
+                <th role="rowheader" scope="row" className="py-2 pr-4 font-semibold">{displayName('Quality')}<InfoTip name="Quality" /></th>
+                <td role="cell" className="py-2 pr-4 text-right wrap-anywhere"><ColumnCaption>{t('ui.colValue')}</ColumnCaption>{qualityText(quality)}</td>
+                <td role="cell" className="py-2 pr-4 text-muted"><ColumnCaption>{t('ui.colThreshold')}</ColumnCaption>—</td>
+                <td role="cell" className="py-2 pr-4 font-semibold text-teal-tint">{t('ui.info')}</td>
+                <td role="cell" data-full className="py-2 text-muted">{t('ui.infoNote')}</td>
               </tr>
             )}
           </tbody>
@@ -382,28 +391,29 @@ export function CriteriaTable({
 }
 
 export function PlanDetails({ plan }: { plan: TradePlan }) {
+  const { t } = useTranslation()
   const rows: [string, string][] = [
-    ['Shares', `${plan.shares}, limited by ${plan.binding || 'N/D'}`],
-    ['Position value', fmt(plan.position_value)],
-    ['Max loss', fmt(plan.max_loss)],
-    ['Effective risk', `${fmt(plan.effective_risk)} (${plan.risk_band})`],
-    ['Trailing stop 10w', fmt(plan.trailing_stop_10w)],
-    ['Trailing stop 8w', fmt(plan.trailing_stop_8w)],
+    [t('ui.shares'), t('ui.sharesLine', { n: plan.shares, binding: plan.binding || 'N/D' })],
+    [t('ui.positionValue'), fmt(plan.position_value)],
+    [t('ui.maxLoss'), fmt(plan.max_loss)],
+    [t('ui.effectiveRisk'), `${fmt(plan.effective_risk)} (${plan.risk_band})`],
+    [t('ui.trailing10'), fmt(plan.trailing_stop_10w)],
+    [t('ui.trailing8'), fmt(plan.trailing_stop_8w)],
   ]
   return (
     <div className="@container/plan min-w-0 rounded-md border border-line bg-well p-4 @min-[22rem]/workspace:p-5">
-      <h3 className="mb-4 font-semibold text-muted">Trade plan</h3>
+      <h3 className="mb-4 font-semibold text-muted">{t('ui.planTitle')}</h3>
       {plan.setup_date && (
         <p className="mb-4 text-sm text-muted">
-          Setup session <time dateTime={plan.setup_date}>{plan.setup_date}</time>
+          {t('ui.setupSession')} <time dateTime={plan.setup_date}>{plan.setup_date}</time>
         </p>
       )}
       <div className="mb-5 grid grid-cols-3 gap-2 @min-[22rem]/plan:gap-4">
         {(
           [
-            [plan.setup_date ? 'Ref. entry' : 'Entry', plan.entry, 'text-text'],
-            ['Stop', plan.stop, 'text-fail'],
-            ['Target', plan.target, 'text-pass'],
+            [plan.setup_date ? t('ui.refEntry') : t('ui.entry'), plan.entry, 'text-text'],
+            [t('ui.stopLevel'), plan.stop, 'text-fail'],
+            [t('ui.target'), plan.target, 'text-pass'],
           ] as const
         ).map(([k, v, color]) => (
           <div key={k}>
@@ -425,7 +435,7 @@ export function PlanDetails({ plan }: { plan: TradePlan }) {
           <li key={line}>{line}</li>
         ))}
       </ul>
-      {plan.discarded && <Message kind="error">Trade discarded: {plan.discarded}</Message>}
+      {plan.discarded && <Message kind="error">{t('ui.discarded', { reason: plan.discarded })}</Message>}
     </div>
   )
 }

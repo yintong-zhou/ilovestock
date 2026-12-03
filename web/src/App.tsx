@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
+import { Trans, useTranslation } from 'react-i18next'
 
 import { api, ApiError } from './api'
 import { Button, Message } from './components'
@@ -17,6 +18,7 @@ import type { AnalyzeOut, PinStatus, ScreenOut, Strategies } from './types'
 import { useRun } from './useRun'
 
 export default function App() {
+  const { t } = useTranslation()
   const [status, setStatus] = useState<PinStatus | null>(null)
   const [error, setError] = useState('')
   const [{ page, arg, profile, methods }, setRoute] = useState(() => parseHash(window.location.hash))
@@ -76,10 +78,10 @@ export default function App() {
     return (
       <main className="grid min-h-dvh place-items-center p-4">
         <section className="w-full max-w-md rounded-md border border-line bg-panel p-6 sm:p-8">
-          <h1 className="font-heading text-2xl font-bold">Local server unavailable</h1>
-          <p className="mt-3 text-muted">Run <code className="text-text">ilovestock serve</code> in a terminal, then try again.</p>
+          <h1 className="font-heading text-2xl font-bold">{t('ui.serverDown')}</h1>
+          <p className="mt-3 text-muted"><Trans i18nKey="ui.serverHint" components={{ code: <code className="text-text" /> }} /></p>
           <Message kind="error">{error}</Message>
-          <Button className="mt-6" onClick={refresh}>Try again</Button>
+          <Button className="mt-6" onClick={refresh}>{t('ui.retry')}</Button>
         </section>
       </main>
     )

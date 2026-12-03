@@ -1,4 +1,9 @@
 /** Display names and plain-language explanations of every criterion. Thresholds live in Settings. */
+import * as italian from './criteria.it'
+import i18n from './i18n'
+
+// English is the source language and the key of every table; Italian overrides it key by key.
+const italianNow = () => i18n.language === 'it'
 
 export const ruleNames: Record<string, string> = {
   'U-01': 'Eligible stock',
@@ -170,10 +175,28 @@ const terms: Record<string, string> = {
 
 /** Explanation for a criterion code (iGrowth+) or name (iGrowth Picking), if one is known. */
 export function criterionInfo(key: string): string | undefined {
-  return about[key] ?? about[key.replace(/ (QOQ|YOY)$/, '')]
+  const base = key.replace(/ (QOQ|YOY)$/, '')
+  const tables = italianNow() ? [italian.about, about] : [about]
+  for (const table of tables) {
+    const text = table[key] ?? table[base]
+    if (text) return text
+  }
 }
 
 /** Explanation for an iGrowth+ column, state or entry check code, if one is known. */
 export function termInfo(key: string): string | undefined {
-  return terms[key]
+  return (italianNow() ? italian.terms[key] : undefined) ?? terms[key]
+}
+
+/** Name of an iGrowth+ criterion code in the current language. */
+export function ruleName(id: string): string {
+  return (italianNow() ? italian.ruleNames[id] : undefined) ?? ruleNames[id] ?? id
+}
+
+/** Name of a criterion, column or term in the current language; unknown names stay as they are. */
+export function displayName(name: string): string {
+  if (!italianNow()) return ruleNames[name] ?? name
+  const base = name.replace(/ (QOQ|YOY)$/, '')
+  const suffix = name.slice(base.length)
+  return italian.ruleNames[name] ?? (italian.names[base] ? italian.names[base] + suffix : name)
 }

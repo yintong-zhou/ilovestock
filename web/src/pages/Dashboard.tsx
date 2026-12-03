@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { useTranslation } from 'react-i18next'
 
 import { api } from '../api'
 import BlockerChart from '../charts/BlockerChart'
@@ -7,10 +8,10 @@ import { groups, latestByTicker, toHistory, when } from '../format'
 import type { HistoryRow, Verdict } from '../types'
 
 const RECENT = 10
-const INTRO = 'The latest saved analysis for each ticker, from iLoveStock and the terminal.'
 const TICKER_COLUMNS = 'grid grid-cols-[3.5rem_4.5rem_minmax(0,1fr)] items-center gap-x-2 sm:grid-cols-[4rem_5rem_minmax(0,1fr)]'
 
 export default function Dashboard({ onApiError }: { onApiError: (e: unknown) => void }) {
+  const { t } = useTranslation()
   const [rows, setRows] = useState<HistoryRow[] | null>(null)
   const [error, setError] = useState('')
 
@@ -27,17 +28,17 @@ export default function Dashboard({ onApiError }: { onApiError: (e: unknown) => 
   if (!rows?.length) {
     return (
       <>
-        <PageHeader title="Dashboard">{INTRO}</PageHeader>
+        <PageHeader title={t('nav.dashboard')}>{t('dashboard.intro')}</PageHeader>
         {error && <Message kind="error">{error}</Message>}
         {rows && (
-          <Panel title="No saved analyses">
-            <p className="max-w-[52ch] text-muted">Analyze a ticker to see its verdict, the criteria it passed, and what blocked a BUY.</p>
+          <Panel title={t('dashboard.emptyTitle')}>
+            <p className="max-w-[52ch] text-muted">{t('dashboard.emptyBody')}</p>
             <a className="mt-4 inline-flex h-10 items-center rounded-sm bg-teal-tint px-4 font-semibold text-canvas transition-colors hover:bg-text" href="#analysis">
-              Analyze a ticker
+              {t('dashboard.analyzeCta')}
             </a>
           </Panel>
         )}
-        {!rows && !error && <p role="status" className="text-muted">Loading saved analyses…</p>}
+        {!rows && !error && <p role="status" className="text-muted">{t('dashboard.loading')}</p>}
       </>
     )
   }
@@ -54,16 +55,16 @@ export default function Dashboard({ onApiError }: { onApiError: (e: unknown) => 
   }
   const ranked = [...blocking.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
   const stats = [
-    { label: 'Tickers analyzed', value: rows.length, color: 'text-text' },
+    { label: t('dashboard.tickersAnalyzed'), value: rows.length, color: 'text-text' },
     { label: 'BUY', value: counts.BUY, color: 'text-pass' },
-    { label: 'BUY* · Incomplete', value: counts['BUY*'], color: 'text-nd' },
+    { label: t('dashboard.buyIncomplete'), value: counts['BUY*'], color: 'text-nd' },
     { label: 'NO-BUY', value: counts['NO-BUY'], color: 'text-text' },
   ]
 
   return (
     <>
-      <PageHeader title="Dashboard" aside={<time dateTime={rows[0].analyzed_at}>Last analysis · {when(rows[0].analyzed_at)}</time>}>
-        {INTRO}
+      <PageHeader title={t('nav.dashboard')} aside={<time dateTime={rows[0].analyzed_at}>{t('dashboard.lastAnalysis', { when: when(rows[0].analyzed_at) })}</time>}>
+        {t('dashboard.intro')}
       </PageHeader>
 
       <dl className="mb-6 grid grid-cols-2 overflow-hidden rounded-md border border-line bg-panel @min-[36rem]/workspace:grid-cols-4">
@@ -76,19 +77,19 @@ export default function Dashboard({ onApiError }: { onApiError: (e: unknown) => 
       </dl>
 
       <div className="grid items-start gap-6 @min-[63rem]/workspace:grid-cols-[minmax(0,6fr)_minmax(0,5fr)] [&>section]:mb-0">
-        <Panel title="Criteria that blocked a BUY" aside={`${rows.length.toLocaleString('en-US')} tickers analyzed`}>
+        <Panel title={t('dashboard.blockers')} aside={t('dashboard.tickersAnalyzedCount', { count: rows.length.toLocaleString('en-US') })}>
           {ranked.length === 0 ? (
-            <p className="text-muted">No criterion blocked a BUY.</p>
+            <p className="text-muted">{t('dashboard.noBlockers')}</p>
           ) : (
             <BlockerChart ranked={ranked} total={rows.length} />
           )}
         </Panel>
 
-        <Panel title="Latest tickers" aside={<RuleLegend />}>
+        <Panel title={t('dashboard.latest')} aside={<RuleLegend />}>
           <div className={`${TICKER_COLUMNS} border-b border-line px-2 pb-2 text-sm text-muted`} aria-hidden="true">
-            <span>Ticker</span>
-            <span>Verdict</span>
-            <span>Criteria</span>
+            <span>{t('dashboard.ticker')}</span>
+            <span>{t('dashboard.verdict')}</span>
+            <span>{t('dashboard.criteria')}</span>
           </div>
           <ul className="flex flex-col">
             {rows.slice(0, RECENT).map((r) => {
@@ -108,7 +109,7 @@ export default function Dashboard({ onApiError }: { onApiError: (e: unknown) => 
             })}
           </ul>
           <p className="mt-3 border-t border-line pt-4 text-sm">
-            <a href="#history" className="font-semibold text-teal-tint underline-offset-4 hover:underline">View analysis history</a>
+            <a href="#history" className="font-semibold text-teal-tint underline-offset-4 hover:underline">{t('dashboard.viewHistory')}</a>
           </p>
         </Panel>
       </div>

@@ -1,5 +1,7 @@
 import type { MouseEvent } from 'react'
 
+import i18n from './i18n'
+
 import type { ArchivedAnalysis, CriterionResult, HistoryRow, Progress, Quality } from './types'
 
 /** Format elapsed or remaining seconds as a compact duration. */
@@ -13,14 +15,15 @@ export function duration(seconds: number): string {
 /** Row click handler that does what the row's ticker link or button does. The ticker stays the
  * keyboard target; clicks on other controls and text selections are left alone. */
 export function progressLabels(step: Progress, nowSeconds: number) {
-  const counter = step.total > 0 ? `${step.done} of ${step.total}` : null
+  const t = i18n.t.bind(i18n)
+  const counter = step.total > 0 ? t('ui.counter', { done: step.done, total: step.total }) : null
   const eta = step.eta_seconds == null ? null : duration(
     step.eta_seconds < 60 ? Math.round(step.eta_seconds / 5) * 5 : step.eta_seconds,
   )
   return {
     counter,
-    timing: `${step.started_at == null ? "Elapsed ?" : `Elapsed ${duration(nowSeconds - step.started_at)}`}${eta === null ? '' : ` · About ${eta} left`}`,
-    valueText: [counter, eta === null ? null : `about ${eta} left`].filter(Boolean).join(', ') || undefined,
+    timing: `${step.started_at == null ? t('ui.elapsedUnknown') : t('ui.elapsed', { time: duration(nowSeconds - step.started_at) })}${eta === null ? '' : t('ui.left', { eta })}`,
+    valueText: [counter, eta === null ? null : t('ui.valueLeft', { eta })].filter(Boolean).join(', ') || undefined,
   }
 }
 
