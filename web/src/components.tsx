@@ -67,7 +67,13 @@ export function InfoTip({ name, text = criterionInfo(name) ?? termInfo(name) }: 
           window.addEventListener('scroll', close, { capture: true, once: true })
           window.addEventListener('resize', close, { once: true })
         }}>
-        <span aria-hidden="true">i</span>
+        {/* Lucide "info" icon (ISC license): an SVG has no font metrics to push it off center. */}
+        <svg width="1.0625em" height="1.0625em" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"
+          strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <circle cx="12" cy="12" r="10" />
+          <path d="M12 16v-4" />
+          <path d="M12 8h.01" />
+        </svg>
       </button>
       <div id={id} popover="auto" className="info-popover" onClick={(event) => event.stopPropagation()}>
         <strong className="block text-text">{name}</strong>
@@ -154,7 +160,7 @@ export function Field({ label, hint, children }: {
   return (
     <div className="form-field">
       {termInfo(label) ? (
-        <div className="flex items-center gap-1">
+        <div className="flex items-center">
           <label htmlFor={id} className="text-sm leading-5 font-semibold">{label}</label>
           <InfoTip name={label} />
         </div>

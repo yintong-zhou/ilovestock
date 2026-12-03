@@ -126,9 +126,8 @@
   }
 
   .info-tip {
-    @apply relative ml-1.5 inline-flex size-4 shrink-0 cursor-help items-center justify-center rounded-full
-      border border-current align-[-0.15em] font-heading text-[0.6875rem] leading-none font-bold text-muted
-      italic transition-colors hover:text-teal-tint after:absolute after:-inset-2.5 after:content-[''];
+    @apply relative mr-0.5 ml-1 inline-flex shrink-0 cursor-help items-center justify-center align-[-0.175em]
+      leading-none text-muted transition-colors hover:text-teal-tint after:absolute after:-inset-2.5 after:content-[''];
   }
 
   .info-popover {
