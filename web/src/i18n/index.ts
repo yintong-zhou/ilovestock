@@ -29,11 +29,11 @@ void i18n.use(initReactI18next).init({
 
 export function setLanguage(lang: string) {
   void i18n.changeLanguage(lang)
-  document.documentElement.lang = lang
+  if (typeof document !== 'undefined') document.documentElement.lang = lang
   try {
     localStorage.setItem(KEY, lang)
   } catch { /* private mode: the choice lasts until reload */ }
 }
 
-document.documentElement.lang = i18n.language
+if (typeof document !== 'undefined') document.documentElement.lang = i18n.language
 export default i18n

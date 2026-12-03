@@ -1,15 +1,13 @@
+import { useTranslation } from 'react-i18next'
+
 import { Field } from './components'
 import { Dropdown } from './Dropdown'
 import { entryModeLabels, growthBasisLabels, profileLabels } from './strategy'
 import type { Profile, RunMethodOverrides, RunMethods, Strategies } from './types'
 
 const profiles = Object.keys(profileLabels) as Profile[]
-const entryOptions = (Object.keys(entryModeLabels) as RunMethods['entry_mode'][]).map(
-  (value) => ({ value, label: entryModeLabels[value] }),
-)
-const growthOptions = (Object.keys(growthBasisLabels) as RunMethods['growth_basis'][]).map(
-  (value) => ({ value, label: growthBasisLabels[value] }),
-)
+const entryKeys = Object.keys(entryModeLabels) as RunMethods['entry_mode'][]
+const growthKeys = Object.keys(growthBasisLabels) as RunMethods['growth_basis'][]
 
 export function StrategySelect({
   profile,
@@ -22,17 +20,18 @@ export function StrategySelect({
   settings: Strategies | null
   busy: boolean
 }) {
+  const { t } = useTranslation()
   const labels = settings?.profiles ?? profileLabels
   let hint: string | undefined
   if (profile === 'improved' && settings) {
     hint = settings.plus_use_sec
       ? settings.edgar_configured
-        ? 'Fundamentals from SEC EDGAR filings.'
-        : 'Add a contact email in Settings to use SEC EDGAR.'
-      : 'Fundamentals from Yahoo Finance.'
+        ? t('strategy.secOk')
+        : t('strategy.secMissing')
+      : t('strategy.yahoo')
   }
   return (
-    <Field label="Strategy" hint={hint}>
+    <Field label={t('strategy.label')} hint={hint}>
       <Dropdown
         value={profile}
         options={profiles.map((value) => ({ value, label: labels[value] }))}
@@ -49,15 +48,18 @@ export function MethodSelects({ methods, onChange, busy, screening = false }: {
   busy: boolean
   screening?: boolean
 }) {
+  const { t } = useTranslation()
+  const entryOptions = entryKeys.map((value) => ({ value, label: entryModeLabels[value] }))
+  const growthOptions = growthKeys.map((value) => ({ value, label: growthBasisLabels[value] }))
   return (
     <>
-      <Field label="Entry point" hint={screening ? 'Used when you open these tickers in Analysis' : undefined}>
+      <Field label={t('strategy.entryPoint')} hint={screening ? t('strategy.entryHint') : undefined}>
         <Dropdown value={methods.entry_mode} options={entryOptions} disabled={busy}
-          placeholder="Use saved default" onChange={(entry_mode) => onChange({ entry_mode })} />
+          placeholder={t('strategy.useDefault')} onChange={(entry_mode) => onChange({ entry_mode })} />
       </Field>
-      <Field label="Growth basis">
+      <Field label={t('strategy.growthBasis')}>
         <Dropdown value={methods.growth_basis} options={growthOptions} disabled={busy}
-          placeholder="Use saved default" onChange={(growth_basis) => onChange({ growth_basis })} />
+          placeholder={t('strategy.useDefault')} onChange={(growth_basis) => onChange({ growth_basis })} />
       </Field>
     </>
   )

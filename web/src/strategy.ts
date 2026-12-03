@@ -1,3 +1,4 @@
+import i18n from './i18n'
 import type { Page } from './Sidebar'
 import type { Profile, RunMethodOverrides, RunMethods } from './types'
 
@@ -10,15 +11,16 @@ export function savedStrategyLabel(profile: Profile | 'baseline_course'): string
   return profile === 'baseline_course' ? '3Q Course (legacy)' : profileLabels[profile]
 }
 
+// Getters, so the text follows the current language each time a component renders.
 export const entryModeLabels: Record<RunMethods['entry_mode'], string> = {
-  breakout: 'Breakout (last close)',
-  pullback: 'Pullback (upper Donchian band)',
-  restart: 'Restart (previous week high)',
+  get breakout() { return i18n.t('strategy.breakout') },
+  get pullback() { return i18n.t('strategy.pullback') },
+  get restart() { return i18n.t('strategy.restart') },
 }
 
 export const growthBasisLabels: Record<RunMethods['growth_basis'], string> = {
-  qoq: 'Quarter over quarter (Yahoo)',
-  yoy: 'Year over year (Finviz)',
+  get qoq() { return i18n.t('strategy.qoq') },
+  get yoy() { return i18n.t('strategy.yoy') },
 }
 
 const pages: Page[] = [
