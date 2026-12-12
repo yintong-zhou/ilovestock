@@ -24,11 +24,11 @@ export function StrategySelect({
   const labels = settings?.profiles ?? profileLabels
   let hint: string | undefined
   if (profile === 'improved' && settings) {
-    hint = settings.plus_use_sec
-      ? settings.edgar_configured
-        ? t('strategy.secOk')
-        : t('strategy.secMissing')
-      : t('strategy.yahoo')
+    hint = settings.plus_source === 'yahoo'
+      ? t('strategy.yahoo')
+      : !settings.edgar_configured
+        ? t('strategy.secMissing')
+        : settings.plus_source === 'sec' ? t('strategy.secOk') : t('strategy.auto')
   }
   return (
     <Field label={t('strategy.label')} hint={hint}>

@@ -28,7 +28,9 @@ def _fmt(v: float | None) -> str:
 def print_plus(run: PlusRun, console: Console, *, detail: bool = False, scan: bool = False) -> None:
     breadth = f"{run.breadth:.1%}" if run.breadth is not None else "N/D"
     breadth_label = "indexes above SMA" if run.indexes_above_sma else "breadth"
-    source = "Yahoo Finance" if run.fundamentals_source == "yahoo" else "SEC EDGAR"
+    source = {"yahoo": "Yahoo Finance", "auto": "Yahoo Finance + SEC EDGAR"}.get(
+        run.fundamentals_source, "SEC EDGAR"
+    )
     summary = f"iGrowth+ · {source} · {run.as_of} · weights {run.weights_version}"
     if scan:
         console.print(f"{summary} · {run.universe_size} stocks checked for fundamentals")
@@ -84,6 +86,11 @@ def print_plus(run: PlusRun, console: Console, *, detail: bool = False, scan: bo
         table.add_row(*values, escape(row.error or ", ".join(reasons)))
     console.print(table)
     for row in run.results:
+        if row.sec_rules:
+            console.print(
+                f"{escape(row.ticker)} {', '.join(row.sec_rules)} · SEC EDGAR, "
+                f"quarter ended {row.sec_quarter} against the year-ago quarter"
+            )
         if evidence := row.sec_dilution:
             precision = "≈" if evidence.share_precision else ""
             prior = (

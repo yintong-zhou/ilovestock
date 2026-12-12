@@ -141,13 +141,17 @@ export default function Settings({ onApiError, onSaved }: {
             <div className={GRID}>
               <Field label={t('form.source')} hint={t('form.sourceHint')}>
                 <Dropdown
-                  value={cfg.plus_use_sec ? 'sec' : 'yahoo'}
-                  options={[{ value: 'yahoo', label: 'Yahoo Finance' }, { value: 'sec', label: 'SEC EDGAR' }]}
-                  onChange={(source) => setCfg({ ...cfg, plus_use_sec: source === 'sec' })}
+                  value={cfg.plus_source}
+                  options={[
+                    { value: 'auto', label: t('form.sourceAuto') },
+                    { value: 'yahoo', label: 'Yahoo Finance' },
+                    { value: 'sec', label: 'SEC EDGAR' },
+                  ]}
+                  onChange={(source) => setCfg({ ...cfg, plus_source: source })}
                 />
               </Field>
               <Field label={t('form.secEmail')}
-                hint={cfg.plus_use_sec
+                hint={cfg.plus_source !== 'yahoo'
                   ? t('form.secEmailOn')
                   : t('form.secEmailOff')}>
                 <input className={inputClass} type="email" autoComplete="email" spellCheck={false}

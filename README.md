@@ -119,9 +119,18 @@ available, the result shows that value and keeps KO-03 N/D, which excludes the s
 The filing link appears in the result details. KO-03 also stays N/D when rounding
 in the exhibit could change the result or the share class is ambiguous.
 
+**Automatic (Yahoo, then SEC EDGAR)** keeps the Yahoo scorecard and takes each missing
+year-over-year value (revenue for G-01, EPS for G-02, diluted shares for Q-06 and KO-03) from
+SEC EDGAR filings available before the session. Growth rules always compare one pair of
+quarters: when EDGAR has a later quarter than Yahoo, all three values come from EDGAR; when
+Yahoo has the later one (results out, filing not yet available), nothing is filled. Each result
+names the rules scored on SEC EDGAR values. It needs a contact email; use it when Yahoo drops
+or delays quarterly rows.
+
 To use the full quarterly scorecard, choose **SEC EDGAR** in **Settings → iGrowth+**,
-enter a contact email, and save. For the CLI, set `plus_use_sec = true` and
-`sec_contact_email` under `[network]` in `~/.config/ilovestock/config.toml`.
+enter a contact email, and save. For the CLI, set `plus_source = "sec"` (or `"auto"`) and
+`sec_contact_email` under `[network]` in `~/.config/ilovestock/config.toml`. An older
+`plus_use_sec = true/false` still loads as `"sec"`/`"yahoo"`.
 In either mode, a blank email falls back to `sec_user_agent` in
 `strategies.toml`. The `ILOVESTOCK_SEC_USER_AGENT` environment variable takes precedence
 over both contact settings. Run

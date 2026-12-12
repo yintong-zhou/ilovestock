@@ -17,6 +17,7 @@ MAX_POSITION_PCT = 10.0  # method: a single stock is always at most 10% of the p
 MAX_SCREEN_CANDIDATES = 500  # a screen this large takes about 25 minutes
 ENTRY_MODES = ("breakout", "pullback", "restart")
 GROWTH_BASES = ("qoq", "yoy")
+PLUS_SOURCES = ("yahoo", "auto", "sec")
 _lock = threading.Lock()  # web routes run in a thread pool: two tabs may save at once
 
 TEMPLATE = """\
@@ -53,7 +54,9 @@ max_candidates_large = 200  # with large and giant caps (--include-large)
 # If every proxy fails, the request goes direct: Finviz/Yahoo then see your IP.
 proxies = []             # e.g. ["http://user:pass@host:8080"]
 sec_contact_email = ""  # iGrowth+ uses this to identify SEC EDGAR requests
-plus_use_sec = false    # opt in to iGrowth+ analysis with SEC EDGAR filings
+# iGrowth+ fundamentals: "yahoo", "sec" (SEC EDGAR filings) or "auto" (Yahoo, then SEC EDGAR
+# for each quarterly value Yahoo lacks). "sec" and "auto" need sec_contact_email.
+plus_source = "yahoo"
 """
 DEFAULTS: dict[str, dict] = tomllib.loads(TEMPLATE)
 
@@ -83,7 +86,7 @@ class Config:
     max_candidates_large: int
     proxies: tuple[str, ...] = ()
     sec_contact_email: str = ""
-    plus_use_sec: bool = False
+    plus_source: str = "yahoo"
 
     def __post_init__(self):
         if not isinstance(self.proxies, list | tuple) or not all(
@@ -145,6 +148,8 @@ class Config:
             raise ConfigError(f"entry_mode must be one of {ENTRY_MODES}")
         if self.growth_basis not in GROWTH_BASES:
             raise ConfigError(f"growth_basis must be one of {GROWTH_BASES}")
+        if self.plus_source not in PLUS_SOURCES:
+            raise ConfigError(f"plus_source must be one of {PLUS_SOURCES}")
         bands = (self.nano_max, self.micro_max, self.small_max, self.mid_max, self.large_max)
         if not 0 < bands[0] < bands[1] < bands[2] < bands[3] < bands[4]:
             raise ConfigError("market cap bands must be > 0 and increasing (nano < ... < large)")
@@ -167,6 +172,8 @@ def load(path: Path | None = None, overrides: dict | None = None) -> Config:
             if section not in DEFAULTS or not isinstance(items, dict):
                 raise ConfigError(f"{path}: unknown section [{section}]")
             for k, v in items.items():
+                if (section, k) == ("network", "plus_use_sec") and type(v) is bool:
+                    k, v = "plus_source", "sec" if v else "yahoo"  # before "auto" existed
                 if k not in DEFAULTS[section]:
                     raise ConfigError(f"{path}: unknown key {section}.{k}")
                 values[k] = v

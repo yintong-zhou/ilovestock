@@ -238,7 +238,7 @@ def create_app(
             return plus_provider
         from ilovestock.providers.plus import PlusSources
 
-        if cfg.plus_use_sec and not settings.sec_user_agent:
+        if cfg.plus_source != "yahoo" and not settings.sec_user_agent:
             raise cfgmod.ConfigError(
                 "To use SEC EDGAR with iGrowth+, add your contact email in Settings."
             )
@@ -246,7 +246,7 @@ def create_app(
             settings.sec_user_agent,
             DEFAULT_CACHE_DIR / "3q-plus",
             rules=rules,
-            use_sec=cfg.plus_use_sec,
+            use_sec=cfg.plus_source == "sec",
         )
 
     def archive_strategy(payload: dict) -> None:
@@ -436,7 +436,7 @@ def create_app(
             "default_profile": default_profile,
             "profiles": LABELS,
             "edgar_configured": plus_provider is not None or bool(settings.sec_user_agent),
-            "plus_use_sec": cfg.plus_use_sec if cfg else False,
+            "plus_source": cfg.plus_source if cfg else "yahoo",
             "default_methods": default_methods,
             "plus_sample": plus_sample,
         }
@@ -485,6 +485,7 @@ def create_app(
                     improved = run_plus(
                         improved_source(base_config, settings, parameters),
                         parameters,
+                        fill_from_sec=base_config.plus_source == "auto",
                         tickers=tickers,
                         progress=progress,
                     )
@@ -543,6 +544,7 @@ def create_app(
                     improved = run_plus(
                         improved_source(base_config, settings, parameters),
                         parameters,
+                        fill_from_sec=base_config.plus_source == "auto",
                         max_results=body.max,
                         progress=progress,
                     )
