@@ -44,6 +44,7 @@ def test_yahoo_fundamentals(fake_yf):
     assert f.eps[:2] == [0.66, -0.12]
     assert f.roe_pct == pytest.approx(0.497)
     assert f.next_earnings == date(2026, 11, 12)
+    assert f.quarter_ends[:2] == [date(2026, 6, 30), date(2026, 3, 31)]
 
 
 def test_yahoo_missing_data(monkeypatch):
@@ -57,6 +58,9 @@ def test_yahoo_missing_data(monkeypatch):
         quarterly_income_stmt = pd.DataFrame()
         info: dict = {}
         calendar: dict = {}
+
+        def get_earnings_dates(self, **_):
+            return pd.DataFrame()
 
     monkeypatch.setattr("ilovestock.providers.yahoo.yf.Ticker", Empty)
     f = YahooProvider().fundamentals("XXX")
@@ -267,6 +271,24 @@ def test_screener_rows_overlap_pages_so_a_rising_stock_is_not_skipped(monkeypatc
     assert [t for t, _ in rows] == ["S21", *names[21:]] and calls == [1, 16]  # S16-S20 once
 
 
+@pytest.mark.parametrize("total, expected_calls", [(20, [1]), (44, [1, 16, 21, 41])])
+def test_screener_rows_use_standard_page_boundaries(monkeypatch, total, expected_calls):
+    rows = [(f"S{i:02d}", f"{100 - i}.00B") for i in range(1, total + 1)]
+    page1 = cap_page(1, total, rows[:20])
+    calls = fake_pages(
+        monkeypatch,
+        {
+            1: page1,
+            16: page1,
+            21: cap_page(21, total, rows[20:40]),
+            41: cap_page(41, total, rows[40:]),
+        },
+    )
+
+    assert [t for t, _ in finviz.screener_rows(SORTED_URL)] == [t for t, _ in rows]
+    assert calls == expected_calls
+
+
 def test_screener_rows_refuse_a_page_not_sorted_by_cap(monkeypatch):
     # if Finviz ignored the sort, stopping at the first nano would drop valid stocks
     fake_pages(monkeypatch, {1: cap_page(1, 2, [("A", "1.00B"), ("B", "2.00B")])})
@@ -389,12 +411,45 @@ def test_yahoo_operating_income(fake_yf):
     assert f.operating_income[0] == 37219000.0 and f.operating_income[4] == 27515000.0
 
 
-def test_cache_loads_old_format_without_new_fields(tmp_path):
-    # cache JSON written before ROIC/operating income existed
+def test_cache_refetches_undated_quarters(tmp_path, fake_yf):
     old = {"sales": [1.0], "eps": [1.0], "roe_pct": 20.0, "market_cap": 1e9, "next_earnings": None}
-    (tmp_path / f"{date.today():%Y-%m-%d}_OLD_fundamentals.json").write_text(json.dumps(old))
-    f = CachedProvider(inner=None, cache_dir=tmp_path).fundamentals("OLD")
-    assert f.roic_pct is None and f.operating_income == []
+    path = tmp_path / "2026-10-20_HZO_fundamentals.json"
+    path.write_text(json.dumps(old))
+    cache = CachedProvider(YahooProvider(), tmp_path)
+    f = cache.fundamentals("HZO")
+    assert f.quarter_ends[0] == date(2026, 6, 30)
+    assert f.roic_pct is None and f.operating_income
+    assert cache.fundamentals("HZO") == f
+
+
+def test_cache_retries_a_missing_latest_close(fake_yf, tmp_path):
+    class DelayedYahoo(YahooProvider):
+        calls = 0
+
+        def history(self, ticker, period=HISTORY_PERIOD):
+            self.calls += 1
+            data = super().history(ticker, period)
+            return data.iloc[:-1] if self.calls == 1 else data
+
+    source = DelayedYahoo()
+    cache = CachedProvider(source, tmp_path)
+    assert cache.history("HZO").index[-1].date() == date(2026, 10, 16)
+    assert cache.history("HZO").index[-1].date() == date(2026, 10, 19)
+    assert cache.history("HZO").index[-1].date() == date(2026, 10, 19)
+    assert source.calls == 2
+
+
+def test_finviz_next_report_keeps_the_independent_yahoo_release(fake_yf, monkeypatch):
+    def dates(self, **_):
+        index = pd.DatetimeIndex(["2026-10-19 18:00", "2026-11-12 08:00"], tz="America/New_York")
+        return pd.DataFrame({"Reported EPS": [1.2, None]}, index=index)
+
+    monkeypatch.setattr(yf.Ticker, "get_earnings_dates", dates)
+    monkeypatch.setattr(finviz, "get_stock", lambda _: {"Earnings": "Nov 12 BMO"})
+    fund = finviz.FinvizProvider(YahooProvider(), date(2026, 10, 20)).fundamentals("HZO")
+    assert fund.next_earnings == date(2026, 11, 12) and fund.sources["next_earnings"] == "Finviz"
+    assert fund.last_earnings == date(2026, 10, 19) and fund.sources["last_earnings"] == "Yahoo"
+    assert fund.last_earnings_amc is True
 
 
 def test_cache_skips_failed_finviz_snapshot(tmp_path):
@@ -439,17 +494,11 @@ def test_finviz_page_refetched_each_call(fake_yf, monkeypatch):
 
 
 def test_finviz_fetch_date_follows_the_clock(fake_yf, fake_finviz, monkeypatch):
-    class Clock(date):
-        day = date(2026, 10, 20)
-
-        @classmethod
-        def today(cls):
-            return cls.day
-
-    monkeypatch.setattr(finviz, "date", Clock)
+    now = pd.Timestamp("2026-10-20 23:59", tz="America/New_York")
+    monkeypatch.setattr(finviz.market_calendar, "market_now", lambda: now)
     p = finviz.FinvizProvider(YahooProvider())  # long-lived, as in `serve`
     assert p.fundamentals("HZO").fetched == date(2026, 10, 20)
-    Clock.day = date(2026, 10, 21)
+    now += pd.Timedelta(minutes=2)
     assert p.fundamentals("HZO").fetched == date(2026, 10, 21)
 
 

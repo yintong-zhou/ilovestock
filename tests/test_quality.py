@@ -7,6 +7,7 @@ from ilovestock.models import Quality
 from ilovestock.quality import margin_change, ranks, scores
 from ilovestock.report import quality_text, screen_table
 from ilovestock.screener import ScreenHit, ScreenResult
+from tests.test_rules import QUARTERS
 
 
 def q(roic: float | None, chg: float | None) -> Quality:
@@ -16,12 +17,12 @@ def q(roic: float | None, chg: float | None) -> Quality:
 def test_margin_change_same_quarter_last_year():
     sales = [200.0, 150.0, 140.0, 130.0, 100.0]
     op = [30.0, 15.0, 14.0, 13.0, 10.0]
-    assert margin_change(sales, op) == (15.0, 10.0, 5.0)
+    assert margin_change(sales, op, QUARTERS) == (15.0, 10.0, 5.0)
 
 
 def test_margin_change_rounds_after_subtracting():
     # 10.004% vs 9.996%: both show as 10.0, but the change is +0.008 pt, not 0
-    assert margin_change([1000.0] * 5, [100.04, 1, 1, 1, 99.96]) == (10.0, 10.0, 0.01)
+    assert margin_change([1000.0] * 5, [100.04, 1, 1, 1, 99.96], QUARTERS) == (10.0, 10.0, 0.01)
 
 
 @pytest.mark.parametrize(
@@ -33,7 +34,7 @@ def test_margin_change_rounds_after_subtracting():
     ],
 )
 def test_margin_change_nd(sales, op):
-    assert margin_change(sales, op) == (None, None, None)
+    assert margin_change(sales, op, QUARTERS[: len(sales)]) == (None, None, None)
 
 
 def test_ranks_ties_and_none():

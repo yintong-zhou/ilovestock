@@ -433,6 +433,8 @@ Basta un filtro non superato per escludere il titolo. L'output elenca tutti i fi
 
 Se un dato necessario a un filtro eliminatorio manca, il titolo è escluso con codice `KO-xx_MISSING_DATA`: la prudenza qui vale più della copertura.
 
+Eccezione per KO-01 con SEC EDGAR: se il debito netto o l'EBITDA esatti mancano, il filtro usa un limite superiore prudente. Il debito è sostituito dalle passività totali (o dal totale del passivo meno il patrimonio netto dello stesso deposito), la liquidità mancante dalla sola cassa e l'ammortamento mancante dalla sola componente dichiarata. KO-01 passa solo se questo limite rispetta la soglia; altrimenti resta `KO-01_MISSING_DATA`.
+
 ### 6.3 Stadio 2: scheda a punteggio (100 punti)
 
 

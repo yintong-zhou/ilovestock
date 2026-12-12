@@ -310,3 +310,85 @@ def test_diluted_share_fallback_uses_cached_companyfacts_for_single_listings(tmp
     evidence = provider.diluted_shares("SINGLE", date(2026, 12, 2), date(2026, 9, 30))
     assert (evidence.shares, evidence.year_ago_shares) == (110, 100)
     assert provider.diluted_shares("DUAL.B", date(2026, 12, 2), date(2026, 9, 30)) is None
+
+
+def test_debt_from_long_term_total_and_split_depreciation_add_up_within_one_filing():
+    from ilovestock.providers.edgar import parse_companyfacts
+
+    def point(value, accession="q3"):
+        return filing("2024-09-30", "2024-11-01", value, accn=accession)
+
+    def flow(value, accession="q3"):
+        return filing("2024-09-30", "2024-11-01", value, start="2024-07-01", accn=accession)
+
+    facts = payload(
+        OperatingIncomeLoss=[flow(50)],
+        LongTermDebt=[point(40)],
+        CommercialPaper=[point(5)],
+        OtherDepreciationAndAmortization=[flow(3)],
+        AmortizationOfIntangibleAssets=[flow(4)],
+        Liabilities=[point(90)],
+        CashAndCashEquivalentsAtCarryingValue=[point(12)],
+    )
+    [q] = parse_companyfacts(facts, date(2024, 11, 2))
+    assert q.values["total_debt"] == 45
+    assert q.values["depreciation_amortization"] == 7
+    assert q.values["debt_upper_bound"] == 90
+    assert q.values["cash_lower_bound"] == 12
+
+    # Components from different filings never combine; a single component is only a floor.
+    facts["facts"]["us-gaap"]["AmortizationOfIntangibleAssets"]["units"]["USD"] = [flow(4, "x")]
+    [q] = parse_companyfacts(facts, date(2024, 11, 2))
+    assert "depreciation_amortization" not in q.values
+    assert q.values["depreciation_amortization_lower_bound"] in (3, 4)
+
+
+def test_long_term_debt_alone_is_not_total_debt():
+    from ilovestock.providers.edgar import parse_companyfacts
+
+    point = filing("2024-09-30", "2024-11-01", 40, accn="q3")
+    facts = payload(
+        OperatingIncomeLoss=[filing("2024-09-30", "2024-11-01", 50, start="2024-07-01", accn="q3")],
+        LongTermDebt=[point],
+    )
+    [q] = parse_companyfacts(facts, date(2024, 11, 2))
+    assert "total_debt" not in q.values
+
+
+def test_liabilities_bound_falls_back_to_balance_total_less_equity_of_the_same_filing():
+    from ilovestock.providers.edgar import parse_companyfacts
+
+    def point(value, accession="q3"):
+        return filing("2024-09-30", "2024-11-01", value, accn=accession)
+
+    facts = payload(
+        OperatingIncomeLoss=[filing("2024-09-30", "2024-11-01", 50, start="2024-07-01", accn="q3")],
+        LiabilitiesAndStockholdersEquity=[point(100)],
+        StockholdersEquity=[point(70)],
+        StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest=[point(65)],
+    )
+    [q] = parse_companyfacts(facts, date(2024, 11, 2))
+    assert q.values["debt_upper_bound"] == 35  # equity with NCI: the larger residual
+
+    gaap = facts["facts"]["us-gaap"]
+    del gaap["StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest"]
+    gaap["StockholdersEquity"]["units"]["USD"] = [point(70, "other")]
+    [q] = parse_companyfacts(facts, date(2024, 11, 2))
+    assert "debt_upper_bound" not in q.values
+
+
+def test_combined_debt_and_current_debt_securities_are_recognized():
+    from ilovestock.providers.edgar import parse_companyfacts
+
+    def point(value):
+        return filing("2024-09-30", "2024-11-01", value, accn="q3")
+
+    facts = payload(
+        OperatingIncomeLoss=[filing("2024-09-30", "2024-11-01", 50, start="2024-07-01", accn="q3")],
+        DebtLongtermAndShorttermCombinedAmount=[point(70)],
+        CashAndCashEquivalentsAtCarryingValue=[point(29)],
+        DebtSecuritiesCurrent=[point(24)],
+    )
+    [q] = parse_companyfacts(facts, date(2024, 11, 2))
+    assert q.values["total_debt"] == 70
+    assert q.values["cash_and_short_term_investments"] == 53

@@ -1,3 +1,4 @@
+from dataclasses import replace
 from datetime import date, datetime, timedelta
 from functools import partial
 from types import SimpleNamespace
@@ -131,6 +132,43 @@ def test_analysis_loads_only_requested_tickers_and_market_indexes(tmp_path):
     assert row.candidate and row.sizing.shares > 0
     assert row.bars
     assert scan.results[1].knockouts[-1].status == "FAIL"
+
+
+@pytest.mark.parametrize("primary_can_trade", [True, False])
+def test_secondary_depends_on_a_sized_primary(tmp_path, monkeypatch, primary_can_trade):
+    from ilovestock import plus
+
+    class SameSetups(FixtureSources):
+        def history(self, ticker):
+            return super().history("AAA" if ticker == "BBB" else ticker)
+
+        def quarters(self, ticker, cutoff):
+            return super().quarters("AAA", cutoff)
+
+        def snapshot(self, ticker, as_of, **options):
+            result = super().snapshot(ticker, as_of, **options)
+            result.industry = ticker
+            return result
+
+    score, trade_size = plus.score, plus.trade_size
+    tiers = iter(("PRIMARY", "SECONDARY"))
+
+    def score_with_tier(*args, **kwargs):
+        return replace(score(*args, **kwargs), tier=next(tiers))
+
+    def size_for_industry(signal, price, atr, adv, cap, industry, fx, cfg, **options):
+        sized = trade_size(signal, price, atr, adv, cap, industry, fx, cfg, **options)
+        if industry == "AAA" and not primary_can_trade:
+            return replace(sized, shares=0, reason="STOP_TOO_WIDE")
+        return sized
+
+    monkeypatch.setattr(plus, "score", score_with_tier)
+    monkeypatch.setattr(plus, "trade_size", size_for_industry)
+    cfg = load_strategies(tmp_path / "strategies.toml").improved
+    now = datetime.fromisoformat("2026-06-12T18:00:00-04:00")
+    primary, secondary = plus.run_plus(SameSetups(), cfg, now, tickers=["AAA", "BBB"]).results
+    assert primary.candidate == primary_can_trade and secondary.candidate != primary_can_trade
+    assert ("PRIMARY_SIGNAL_EXISTS" in secondary.entry_reasons) == primary_can_trade
 
 
 def test_screener_only_filters_fundamentals(tmp_path):
@@ -715,3 +753,46 @@ def test_screen_tie_break_ranks_roic_then_margin_change_with_roe_as_fallback():
         ]
     )
     assert quality["C"] > quality["B"] > quality["A"] > quality["D"]
+
+
+class _LateQuote(FixtureSources):
+    def snapshot(self, ticker, as_of, **options):
+        meta = super().snapshot(ticker, as_of, **options)
+        meta.observed_at = datetime.fromisoformat("2026-06-15T08:30:00-04:00")
+        return meta
+
+
+def test_live_sec_run_scores_the_latest_session_with_a_later_quote_but_blocks_entries(
+    tmp_path, monkeypatch
+):
+    import ilovestock.plus as plus
+
+    monday = datetime.fromisoformat("2026-06-15T09:00:00-04:00")
+    monkeypatch.setattr(plus, "market_now", lambda: monday)
+    cfg = load_strategies(tmp_path / "strategies.toml").improved
+    run = plus.run_plus(_LateQuote(), cfg, tickers=["AAA"])
+    [row] = run.results
+    assert run.as_of == date(2026, 6, 12)
+    assert row.snapshot_observed_at == datetime.fromisoformat("2026-06-15T08:30:00-04:00")
+    assert row.scorecard is not None and row.scorecard.criteria
+    assert "QUOTE_OBSERVED_AFTER_CLOSE" in row.entry_reasons
+    assert not row.candidate
+    assert row.timing is None or row.timing.phase != "ENTRY"
+
+
+@pytest.mark.parametrize(
+    "options",
+    [{}, {"tickers": ["AAA"], "now": datetime.fromisoformat("2026-06-15T09:00:00-04:00")}],
+    ids=["live-screen", "historical-analysis"],
+)
+def test_screens_and_dated_runs_never_use_a_quote_after_the_close(tmp_path, monkeypatch, options):
+    import ilovestock.plus as plus
+
+    monkeypatch.setattr(
+        plus, "market_now", lambda: datetime.fromisoformat("2026-06-15T09:00:00-04:00")
+    )
+    cfg = load_strategies(tmp_path / "strategies.toml").improved
+    run = plus.run_plus(_LateQuote(), cfg, **options)
+    assert run.results
+    assert all(row.snapshot_observed_at is None for row in run.results)
+    assert all("QUOTE_OBSERVED_AFTER_CLOSE" not in row.entry_reasons for row in run.results)

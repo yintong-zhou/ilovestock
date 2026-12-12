@@ -2,24 +2,25 @@
 
 import dataclasses
 import json
+import math
 import os
 import uuid
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
 
 import pandas as pd
 
+from ilovestock import market_calendar
 from ilovestock.models import Fundamentals
 from ilovestock.providers.base import HISTORY_PERIOD, MarketDataProvider
-from ilovestock.providers.yahoo import MARKET_CLOSE_HOUR, MARKET_TZ
 
 DEFAULT_CACHE_DIR = Path.home() / ".cache" / "ilovestock"
 
 
-def session_tag(now: pd.Timestamp) -> str:
+def session_tag(now: datetime) -> str:
     """New York date, with '-open' before the close: prices cached intraday lack today's bar,
     so they are refetched once the session closes."""
-    return f"{now:%Y-%m-%d}" + ("-open" if now.hour < MARKET_CLOSE_HOUR else "")
+    return f"{now:%Y-%m-%d}" + ("-open" if now < market_calendar.session_close(now.date()) else "")
 
 
 def _replace(path: Path, write) -> None:
@@ -31,6 +32,13 @@ def _replace(path: Path, write) -> None:
     except BaseException:
         tmp.unlink(missing_ok=True)
         raise
+
+
+def _has_current_close(prices: pd.DataFrame, expected: date) -> bool:
+    if prices.empty or not isinstance(prices.index, pd.DatetimeIndex) or "Close" not in prices:
+        return False
+    close = pd.to_numeric(prices["Close"].iloc[-1], errors="coerce")
+    return prices.index[-1].date() == expected and math.isfinite(close) and close > 0
 
 
 class CachedProvider:
@@ -45,16 +53,23 @@ class CachedProvider:
 
     def _path(self, ticker: str, kind: str, ext: str, tag: str | None = None) -> Path:
         self.dir.mkdir(parents=True, exist_ok=True)
-        return self.dir / f"{tag or f'{date.today():%Y-%m-%d}'}_{ticker}_{kind}.{ext}"
+        return self.dir / f"{tag or market_calendar.market_now().date()}_{ticker}_{kind}.{ext}"
 
     def history(self, ticker: str, period: str = HISTORY_PERIOD) -> pd.DataFrame:
         # own file per period: the screen's 1 year must never stand in for analyze's 2
         kind = "history" if period == HISTORY_PERIOD else f"history{period}"
-        path = self._path(ticker, kind, "csv", session_tag(pd.Timestamp.now(tz=MARKET_TZ)))
-        if path.exists():
-            return pd.read_csv(path, index_col=0, parse_dates=True)
+        now = market_calendar.market_now()
+        expected = market_calendar.last_closed_session(now)
+        path = self._path(ticker, kind, "csv", session_tag(now))
+        try:
+            cached = pd.read_csv(path, index_col=0, parse_dates=True)
+            if _has_current_close(cached, expected):
+                return cached
+        except (OSError, ValueError):
+            pass
         df = self.inner.history(ticker, period)
-        _replace(path, df.to_csv)
+        if _has_current_close(df, expected):
+            _replace(path, df.to_csv)
         return df
 
     def fundamentals(self, ticker: str) -> Fundamentals:
@@ -65,6 +80,7 @@ class CachedProvider:
                 for k in ("next_earnings", "last_earnings", "fetched"):
                     if raw.get(k):
                         raw[k] = date.fromisoformat(raw[k])
+                raw["quarter_ends"] = [date.fromisoformat(end) for end in raw["quarter_ends"]]
                 return Fundamentals(**raw)
             except (ValueError, KeyError, TypeError):  # corrupt or older format: refetch
                 pass

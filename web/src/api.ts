@@ -8,10 +8,20 @@ export class ApiError extends Error {
   }
 }
 
+const tokenKey = 'ilovestock.session'
+
 async function send(method: string, path: string, body?: unknown): Promise<Response> {
-  const res = await fetch(path, {
+  const url = new URL(path, window.location.origin)
+  if (url.origin !== window.location.origin) throw new Error('Invalid API origin')
+  const headers = new Headers()
+  if (body !== undefined) headers.set('Content-Type', 'application/json')
+  const token = sessionStorage.getItem(tokenKey)
+  if (token) headers.set('Authorization', `Bearer ${token}`)
+  const res = await fetch(url, {
     method,
-    headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },
+    headers,
+    credentials: 'omit',
+    redirect: 'error',
     body: body === undefined ? undefined : JSON.stringify(body),
   })
   if (!res.ok) {
@@ -32,12 +42,22 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
   return (res.status === 204 ? undefined : await res.json()) as T
 }
 
+async function openSession(path: string, body: unknown) {
+  const res = await send('POST', path, body)
+  const token = res.headers.get('X-Session-Token')
+  if (!token) throw new Error('Missing session token')
+  sessionStorage.setItem(tokenKey, token)
+}
+
 export const api = {
   pinStatus: () => request<PinStatus>('GET', '/api/pin/status'),
-  unlock: (pin: string) => request<void>('POST', '/api/pin/unlock', { pin }),
-  lock: () => request<void>('POST', '/api/pin/lock'),
+  unlock: (pin: string) => openSession('/api/pin/unlock', { pin }),
+  lock: async () => {
+    await request<void>('POST', '/api/pin/lock')
+    sessionStorage.removeItem(tokenKey)
+  },
   changePin: (current_pin: string, new_pin: string) =>
-    request<void>('POST', '/api/pin/change', { current_pin, new_pin }),
+    openSession('/api/pin/change', { current_pin, new_pin }),
   getConfig: () => request<AppConfig>('GET', '/api/config'),
   putConfig: (cfg: AppConfig) => request<AppConfig>('PUT', '/api/config', cfg),
   strategies: () => request<Strategies>('GET', '/api/strategies'),

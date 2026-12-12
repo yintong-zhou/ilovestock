@@ -9,6 +9,7 @@ import pytest
 from ilovestock.analysis import analyze, analyze_many, fundamental_checks
 from ilovestock.config import load
 from ilovestock.models import CriterionResult, Fundamentals, Status, TradePlan, Verdict
+from ilovestock.providers.base import DataError
 from ilovestock.providers.finviz import FinvizProvider
 from ilovestock.providers.yahoo import YahooProvider
 from ilovestock.rules.earnings import earnings, post_earnings
@@ -23,12 +24,14 @@ from ilovestock.rules.verdict import verdict
 
 CFG = load(Path("does-not-exist.toml"))
 YOY = replace(CFG, growth_basis="yoy")
+QUARTERS = [d.date() for d in pd.date_range(end="2026-06-30", periods=5, freq="QE")[::-1]]
 
 
 def good_fundamentals(**kw) -> Fundamentals:
     base = dict(
         sales=[130.0, 100.0, 90.0, 80.0, 70.0],
         eps=[1.2, 1.0, 0.9, 0.8, 0.5],
+        quarter_ends=QUARTERS,
         roe_pct=20.0,
         market_cap=1e9,
         next_earnings=date(2026, 12, 1),
@@ -52,17 +55,25 @@ def by_name(results, prefix):
 # --- growth ---
 def test_growth_qoq_and_yoy():
     s = [130.0, 100.0, 90.0, 80.0, 65.0]
-    assert growth_pct(s, "qoq")[0] == pytest.approx(30)
-    assert growth_pct(s, "yoy")[0] == pytest.approx(100)
+    assert growth_pct(s, QUARTERS, "qoq")[0] == pytest.approx(30)
+    assert growth_pct(s, QUARTERS, "yoy")[0] == pytest.approx(100)
 
 
 def test_growth_missing_quarters_is_none():
-    assert growth_pct([1.0, 2.0], "yoy")[0] is None
-    assert growth_pct([1.0, None], "qoq")[0] is None
+    assert growth_pct([1.0, 2.0], QUARTERS[:2], "yoy")[0] is None
+    assert growth_pct([1.0, None], QUARTERS[:2], "qoq")[0] is None
+
+
+def test_growth_uses_dated_quarters_when_a_provider_omits_a_period():
+    values = [130.0, 100.0, 80.0]
+    ends = [QUARTERS[0], QUARTERS[2], QUARTERS[4]]
+    assert growth_pct(values, ends, "qoq")[0] is None
+    assert growth_pct(values, ends, "yoy")[0] == pytest.approx(62.5)
+    assert growth_pct(values, [], "yoy")[0] is None
 
 
 def test_growth_non_positive_base_is_none():
-    value, note = growth_pct([0.66, -0.12], "qoq")
+    value, note = growth_pct([0.66, -0.12], QUARTERS[:2], "qoq")
     assert value is None and "base" in note
 
 
@@ -277,6 +288,31 @@ def test_analysis_error_stays_with_its_ticker(fake_yf, caplog):
     assert (rec.levelname, rec.ticker) == ("ERROR", "HZO") and rec.exc_info
 
 
+@pytest.mark.parametrize("stale", ["HZO", "^GSPC"])
+def test_analysis_requires_the_latest_completed_session(fake_yf, stale):
+    class DelayedYahoo(YahooProvider):
+        def history(self, ticker):
+            data = super().history(ticker)
+            return data.iloc[:-1] if ticker == stale else data
+
+    if stale == "^GSPC":
+        with pytest.raises(DataError, match="expected 2026-10-19"):
+            analyze_many(["HZO"], DelayedYahoo(), CFG, date(2026, 10, 20))
+    else:
+        (row,) = analyze_many(["HZO"], DelayedYahoo(), CFG, date(2026, 10, 20))
+        assert row.verdict == Verdict.NO_BUY and not row.plan
+        assert "expected 2026-10-19" in row.error
+
+
+def test_analysis_marks_partial_provider_failure_as_data_error(fake_yf):
+    class PartialYahoo(YahooProvider):
+        def fundamentals(self, ticker):
+            return good_fundamentals(note="Finviz unavailable")
+
+    (row,) = analyze_many(["HZO"], PartialYahoo(), CFG, date(2026, 10, 20), allow_missing=True)
+    assert row.verdict == Verdict.NO_BUY and row.error == "Finviz unavailable"
+
+
 def test_analyze_many_reports_progress(fake_yf):
     calls = []
     cfg = load(Path("does-not-exist.toml"))
@@ -330,8 +366,9 @@ def test_post_earnings_waits_for_reaction(closes, end, last, amc, status):
 
 def test_post_earnings_unknown_date():
     daily = _closes(100, 101)
-    assert post_earnings(None, None, daily, "Finviz").status == Status.PASS  # next announced
+    assert post_earnings(None, None, daily, "Finviz").status == Status.ND
     assert post_earnings(None, None, daily, "Yahoo").status == Status.ND
+    assert post_earnings(date(2026, 10, 20), None, daily, "Yahoo").status == Status.FAIL
 
 
 # --- shared judgment with the screener ---

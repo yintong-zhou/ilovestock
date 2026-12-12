@@ -243,7 +243,7 @@ export default function Analysis({
           {run.sources.map((s) => (
             <p key={s}>{t('analysis.source', { source: s })}</p>
           ))}
-          <p>{run.finviz_warning}</p>
+          {run.finviz_warning && <p>{run.finviz_warning}</p>}
         </footer>
       )}
     </>

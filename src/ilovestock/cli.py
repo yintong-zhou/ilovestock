@@ -6,7 +6,7 @@ import sys
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import asdict
-from datetime import date, datetime
+from datetime import datetime
 from enum import StrEnum
 from pathlib import Path
 from typing import Annotated
@@ -24,7 +24,7 @@ from rich.progress import (
 )
 
 from ilovestock import config as cfgmod
-from ilovestock import errorlog, export, history, inputs, screener
+from ilovestock import errorlog, export, history, inputs, market_calendar, screener
 from ilovestock.analysis import Progress as ProgressFn
 from ilovestock.analysis import analyze_many
 from ilovestock.models import DISCLAIMER
@@ -204,7 +204,8 @@ def analyze(
         _fail(f"{len(all_tickers)} tickers: max {max_tickers} (raise it with --max-tickers)")
 
     console.print(LABELS[selected])
-    console.print(f"[dim]{finviz.WARNING}[/]")
+    if selected != Profile.IMPROVED or base_config.plus_use_sec or finviz_url:
+        console.print(f"[dim]{finviz.WARNING}[/]")
     if selected == Profile.IMPROVED:
         try:
             with _progress("Analyzing with iGrowth+") as progress:
@@ -223,14 +224,16 @@ def analyze(
         print_plus(run, console, detail=detail)
         _archive(strategy_path, selected, operation="analyze", improved=asdict(run))
         if formats:
-            for path in export.write_plus_reports(run, formats, out_dir, datetime.now()):
+            for path in export.write_plus_reports(
+                run, formats, out_dir, datetime.now(), finviz_import=bool(finviz_url)
+            ):
                 console.print(f"Report written: {path}")
         return
 
     provider = CachedProvider(finviz.FinvizProvider(YahooProvider()))
     with _progress("Analyzing") as progress:
         try:
-            today = date.today()
+            today = market_calendar.market_now().date()
             results = analyze_many(all_tickers, provider, cfg, today, allow_missing, progress)
         except Exception as e:
             _fail(f"benchmark {BENCHMARK} not available: {e}", logged=True)
@@ -287,7 +290,7 @@ def screen(
         )
     except cfgmod.ConfigError as e:
         _fail(str(e))
-    today = date.today()
+    today = market_calendar.market_now().date()
     console.print(LABELS[selected])
     console.print(f"[dim]{finviz.WARNING}[/]")
     if selected == Profile.IMPROVED:

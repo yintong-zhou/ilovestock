@@ -11,7 +11,7 @@ from typing import Protocol
 import pandas as pd
 
 from ilovestock.analysis import Progress, close_bars
-from ilovestock.market_calendar import NY, session_close, sessions
+from ilovestock.market_calendar import NY, last_closed_session, market_now, session_close, sessions
 from ilovestock.models import Bar, Quality, Verdict
 from ilovestock.plus_score import (
     NA,
@@ -63,7 +63,7 @@ class Sources(Protocol):
         check_progress: Callable[[], None] | None = None,
     ) -> dict[str, str]: ...
 
-    def snapshot(self, ticker: str, as_of: date, *, cutoff: datetime) -> Snapshot: ...
+    def snapshot(self, ticker: str, as_of: date, *, cutoff: datetime | None) -> Snapshot: ...
 
     def quarters(self, ticker: str, cutoff: date) -> list[Quarter]: ...
 
@@ -232,6 +232,8 @@ def _stock(
     observed: date,
     cutoff: datetime,
     cfg: dict,
+    *,
+    allow_late_quote: bool = False,
 ) -> _Stock:
     stamp = pd.Timestamp(session)
     raw = source.history(ticker).loc[:stamp]
@@ -261,11 +263,14 @@ def _stock(
             return _Stock(row, daily, m, None, False)
 
     yahoo = not source.use_sec
+    allow_late_quote = allow_late_quote and not yahoo
     snapshot = source.snapshot(ticker, observed, cutoff=cutoff)
+    if allow_late_quote and (snapshot.instrument_type is None or snapshot.us_listing is None):
+        snapshot = source.snapshot(ticker, observed, cutoff=None)
     if (
         snapshot.observed_at is None
         or snapshot.observed_at.tzinfo is None
-        or (not yahoo and snapshot.observed_at > cutoff)
+        or (not yahoo and snapshot.observed_at > cutoff and not allow_late_quote)
     ):
         snapshot = Snapshot()
     row.snapshot_observed_at = snapshot.observed_at
@@ -515,7 +520,7 @@ def run_plus(
     max_results: int = 20,
     progress: Progress | None = None,
 ) -> PlusRun:
-    observed = (now or datetime.now(NY)).astimezone(NY)
+    observed = (now or market_now()).astimezone(NY)
     last_day = observed.date()
     if observed < session_close(last_day):
         last_day -= timedelta(days=1)
@@ -559,6 +564,8 @@ def run_plus(
         )
         state = regime(benchmark, breadth, cfg)
     cutoff = session_close(session)
+    # Live single runs on the latest session may classify with a newer quote (scorecard only).
+    latest_live = now is None and not screening and session == last_closed_session(observed)
     requested = list(dict.fromkeys(tickers if tickers is not None else sample))
     coverage: list[str] = []
     stock_data: dict[str, _Stock] = {}
@@ -572,7 +579,16 @@ def run_plus(
                 len(requested),
             )
         try:
-            stock = _stock(source, ticker, benchmark, session, observed.date(), cutoff, cfg)
+            stock = _stock(
+                source,
+                ticker,
+                benchmark,
+                session,
+                observed.date(),
+                cutoff,
+                cfg,
+                allow_late_quote=latest_live,
+            )
             stock_data[ticker] = stock
             rows[ticker] = stock.row
             if ticker in sample and any(r.code == "U-01_MISSING_DATA" for r in stock.row.universe):
@@ -627,16 +643,15 @@ def run_plus(
     if progress:
         progress("Scoring and checking entry setups", len(requested), len(requested))
     for stock in eligible:
-        reaction = _reaction(stock, cfg)
+        late_quote = source.use_sec and stock.row.snapshot_observed_at > cutoff
+        reaction = None if late_quote else _reaction(stock, cfg)
         if reaction is not None:
             stock.metrics["earnings_reaction"] = reaction
         stock.row.scorecard = score(stock.metrics, cfg, yahoo=not source.use_sec, peer_ranks=False)
-        _prepare_entries(stock, state, session, benchmark, cfg, reaction)
-    primaries = [s.row for s in eligible if s.row.scorecard.tier == "PRIMARY"]
-    primary_signal = any(row.signal and not row.entry_reasons for row in primaries)
-    primary_unknown = any(
-        any(code.endswith("_MISSING_DATA") for code in row.entry_reasons) for row in primaries
-    )
+        if late_quote:
+            stock.row.entry_reasons.append("QUOTE_OBSERVED_AFTER_CLOSE")
+        else:
+            _prepare_entries(stock, state, session, benchmark, cfg, reaction)
     next_session = sessions(session + timedelta(days=1), session + timedelta(days=10))[0].date()
     if progress:
         progress("Checking position sizes", len(requested), len(requested))
@@ -645,18 +660,9 @@ def run_plus(
         if any(s.row.signal and not s.row.entry_reasons for s in eligible)
         else None
     )
-    stale = (now or datetime.now(NY)).astimezone(NY) >= datetime.combine(
-        next_session, time(9, 30), NY
-    )
+    stale = observed >= datetime.combine(next_session, time(9, 30), NY)
     for stock in eligible:
         row, m = stock.row, stock.metrics
-        if row.scorecard.tier == "SECONDARY":
-            if not cfg["scoring"]["allow_secondary_when_primary_empty"] or primary_signal:
-                row.entry_reasons.append(
-                    "SECONDARY_NOT_ENABLED" if not primary_signal else "PRIMARY_SIGNAL_EXISTS"
-                )
-            elif primary_unknown:
-                row.entry_reasons.append("PRIMARY_SIGNAL_COVERAGE_MISSING_DATA")
         if row.signal is not None:
             if stale:
                 row.entry_reasons.append("SIGNAL_OPEN_ALREADY_PASSED")
@@ -678,6 +684,22 @@ def run_plus(
                     else row.sizing.reason
                 )
         row.candidate = row.sizing is not None and row.sizing.shares > 0 and not row.entry_reasons
+
+    primaries = [s.row for s in eligible if s.row.scorecard.tier == "PRIMARY"]
+    primary_candidate = any(row.candidate for row in primaries)
+    primary_unknown = any(
+        any(code.endswith("_MISSING_DATA") for code in row.entry_reasons) for row in primaries
+    )
+    for stock in eligible:
+        row = stock.row
+        if row.scorecard.tier == "SECONDARY":
+            if not cfg["scoring"]["allow_secondary_when_primary_empty"]:
+                row.entry_reasons.append("SECONDARY_NOT_ENABLED")
+            elif primary_candidate:
+                row.entry_reasons.append("PRIMARY_SIGNAL_EXISTS")
+            elif primary_unknown:
+                row.entry_reasons.append("PRIMARY_SIGNAL_COVERAGE_MISSING_DATA")
+            row.candidate = row.candidate and not row.entry_reasons
         if row.timing and row.timing.phase == "ENTRY" and not row.candidate:
             # ENTRY means a buy at the next opening: only a candidate can show it.
             row.timing = replace(row.timing, phase="EXPIRED" if stale else "BLOCKED")

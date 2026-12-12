@@ -58,6 +58,7 @@ class Fundamentals:
     fetched: date | None = None  # when this snapshot was taken (prices have their own date)
     roic_pct: float | None = None  # Finviz "ROIC"; quality only, never a criterion
     operating_income: list[float | None] = field(default_factory=list)  # quarterly (Yahoo)
+    quarter_ends: list[date] = field(default_factory=list)  # aligned to sales, EPS and income
 
 
 @dataclass

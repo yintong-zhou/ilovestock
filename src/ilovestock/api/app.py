@@ -10,7 +10,7 @@ import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import datetime
 from pathlib import Path
 from typing import Annotated, Literal
 from uuid import UUID
@@ -22,11 +22,20 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, PrivateAttr
 
 from ilovestock import config as cfgmod
-from ilovestock import errorlog, history, inputs, pdf, portfolio, screener, watchlist
+from ilovestock import (
+    errorlog,
+    history,
+    inputs,
+    market_calendar,
+    pdf,
+    portfolio,
+    screener,
+    watchlist,
+)
 from ilovestock.analysis import Progress, analyze_many
 from ilovestock.api.pin import PinError, PinStore, Sessions, Throttle
 from ilovestock.eta import estimate_eta
-from ilovestock.export import SOURCES, data_date
+from ilovestock.export import SOURCES, data_date, plus_sources
 from ilovestock.models import DISCLAIMER, CriterionResult, TickerAnalysis, Verdict
 from ilovestock.plus import PlusRun, Sources, run_plus
 from ilovestock.providers import finviz, proxies
@@ -36,7 +45,7 @@ from ilovestock.providers.yahoo import YahooProvider
 from ilovestock.strategy_config import LABELS, Profile, StrategySettings, load_strategies
 from ilovestock.strategy_runs import ArchivedAnalysis, clear_analyses, read_analyses, save_run
 
-COOKIE = "ilovestock_session"
+SESSION_HEADER = "X-Session-Token"
 WEB_DIST = Path(__file__).resolve().parents[1] / "static"  # built by `npm run build` in web/
 MAX_TICKERS = inputs.MAX_TICKERS  # ponytail: synchronous request; background job if lists grow
 MAX_BODY = 64 * 1024  # every request body here is small: tickers, config, a note
@@ -216,7 +225,8 @@ def create_app(
     wall: Callable[[], float] = time.time,
     plus_provider: Sources | None = None,
 ) -> FastAPI:
-    app = FastAPI(title="ilovestock", description=DISCLAIMER)
+    # Keep the application origin free of the interactive docs' CDN scripts.
+    app = FastAPI(title="ilovestock", description=DISCLAIMER, docs_url=None, redoc_url=None)
     strategy_path = (config_path or cfgmod.CONFIG_PATH).with_name("strategies.toml")
     runs_path = strategy_path.with_name("strategy-runs")
 
@@ -259,12 +269,14 @@ def create_app(
 
     @app.middleware("http")
     async def same_origin(request: Request, call_next):
-        # No CORS: only this app's own page may call the API. Other local pages (any port is
-        # "same site" for the cookie) are refused. The Vite dev proxy keeps the origin equal.
+        # Reject requests from other browser origins. The Vite dev proxy keeps the origin equal.
         origin = request.headers.get("origin")
         if origin and origin != f"{request.url.scheme}://{request.headers.get('host')}":
             return PlainTextResponse("Cross-origin request refused", status_code=403)
-        return await call_next(request)
+        response = await call_next(request)
+        if request.url.path.startswith("/api/"):
+            response.headers["Cache-Control"] = "no-store"
+        return response
 
     pins = PinStore(pin_path) if pin_path else PinStore()
     sessions, throttle = Sessions(), Throttle()
@@ -278,13 +290,17 @@ def create_app(
     active_runs: dict[tuple[str | None, UUID], ActiveRun] = {}
     run_lock = threading.Lock()
 
+    def session_token(request: Request) -> str | None:
+        scheme, _, token = request.headers.get("authorization", "").partition(" ")
+        return token if scheme.lower() == "bearer" and token else None
+
     @contextmanager
     def report(kind: JobKind, request: Request, run_id: UUID | None) -> Iterator[Progress]:
         """Publish progress and check for Stop between steps of a tracked run."""
         last = None
         started_at = wall()
         phase: tuple[float, int] | None = None
-        key = (request.cookies.get(COOKIE), run_id) if run_id is not None else None
+        key = (session_token(request), run_id) if run_id is not None else None
         job = None
         if key is not None:
             with run_lock:
@@ -322,52 +338,54 @@ def create_app(
                 raise HTTPException(409, "Run stopped")
 
     def login(response: Response) -> None:
-        response.set_cookie(COOKIE, sessions.new(), httponly=True, samesite="strict")
+        response.headers[SESSION_HEADER] = sessions.new()
 
-    check_lock = threading.Lock()  # routes run in a thread pool: one PIN check at a time
+    pin_lock = threading.Lock()  # PIN verification, session issuance and rotation are atomic
 
     def check_pin(pin: str) -> None:
         # check + verify + count as one step, so parallel guesses can't slip past the throttle.
         # ponytail: the lockout is global; every local client is 127.0.0.1, so a local process
         # can keep it engaged (it could also just stop the server). Per-client limits need clients
         # that can be told apart.
-        with check_lock:
-            if wait := throttle.wait_seconds():
-                raise HTTPException(429, f"Too many attempts. Try again in {wait} s.")
-            if not pins.verify(pin):
-                throttle.failed()
-                raise HTTPException(401, "Wrong PIN")
-            throttle.succeeded()
+        if wait := throttle.wait_seconds():
+            raise HTTPException(429, f"Too many attempts. Try again in {wait} s.")
+        if not pins.verify(pin):
+            throttle.failed()
+            raise HTTPException(401, "Wrong PIN")
+        throttle.succeeded()
 
     def session(request: Request) -> None:
-        if not sessions.valid(request.cookies.get(COOKIE)):
+        if not sessions.valid(session_token(request)):
             raise HTTPException(401, "Locked")
 
     @app.get("/api/pin/status")
     def pin_status(request: Request) -> PinStatus:
         return PinStatus(
-            configured=pins.configured(), unlocked=sessions.valid(request.cookies.get(COOKIE))
+            configured=pins.configured(), unlocked=sessions.valid(session_token(request))
         )
 
     @app.post("/api/pin/unlock", status_code=204)
     def pin_unlock(body: PinIn, response: Response) -> None:
-        check_pin(body.pin)
-        login(response)
+        with pin_lock:
+            check_pin(body.pin)
+            login(response)
 
     @app.post("/api/pin/lock", status_code=204)
-    def pin_lock(request: Request, response: Response) -> None:
-        sessions.revoke(request.cookies.get(COOKIE))
-        response.delete_cookie(COOKIE)
+    def lock_session(request: Request) -> None:
+        with pin_lock:
+            sessions.revoke(session_token(request))
 
-    @app.post("/api/pin/change", status_code=204, dependencies=[Depends(session)])
-    def pin_change(body: PinChange, response: Response) -> None:
-        check_pin(body.current_pin)
-        try:
-            pins.set(body.new_pin)
-        except PinError as e:
-            raise HTTPException(422, str(e)) from e
-        sessions.clear()  # other open tabs must unlock with the new PIN
-        login(response)
+    @app.post("/api/pin/change", status_code=204)
+    def pin_change(body: PinChange, request: Request, response: Response) -> None:
+        with pin_lock:
+            session(request)
+            check_pin(body.current_pin)
+            try:
+                pins.set(body.new_pin)
+            except PinError as e:
+                raise HTTPException(422, str(e)) from e
+            sessions.clear()
+            login(response)
 
     @app.get("/api/config", dependencies=[Depends(session)])
     def get_config() -> cfgmod.Config:
@@ -448,7 +466,7 @@ def create_app(
             if len(tickers) > MAX_TICKERS:
                 raise HTTPException(422, f"Too many tickers ({len(tickers)}): max {MAX_TICKERS}")
             try:
-                today = date.today()
+                today = market_calendar.market_now().date()
                 improved = None
                 if profile == Profile.CURRENT:
                     results = analyze_many(
@@ -472,15 +490,13 @@ def create_app(
                 raise HTTPException(502, f"{label} not available: {e}") from e
         out = AnalyzeOut(
             disclaimer=DISCLAIMER,
-            sources=[
-                "US GAAP quarterly filings: SEC EDGAR",
-                "OHLCV, S&P 500, EURUSD, classification, calendar and estimates: Yahoo Finance",
-                "Sample membership and institutional and insider ownership: Finviz",
-            ]
+            sources=plus_sources(improved, finviz_import=bool(body.finviz_url))
             if improved
             else SOURCES,
             data_date=improved.as_of.isoformat() if improved else data_date(results),
-            finviz_warning=finviz.WARNING,
+            finviz_warning=finviz.WARNING
+            if not improved or improved.fundamentals_source == "sec" or body.finviz_url
+            else "",
             results=results,
             profile=profile,
             improved=improved,
@@ -494,7 +510,7 @@ def create_app(
 
     @app.post("/api/screen", dependencies=[Depends(session)])
     def screen(body: ScreenIn, request: Request) -> ScreenOut:
-        today = date.today()
+        today = market_calendar.market_now().date()
         # ponytail: synchronous like /api/analyze; the config's max_candidates bound it
         with report("screen", request, body.run_id) as progress:
             try:
@@ -565,7 +581,7 @@ def create_app(
     @app.post("/api/progress/{run_id}/stop", status_code=204, dependencies=[Depends(session)])
     def stop_run(run_id: UUID, request: Request) -> None:
         with run_lock:
-            job = active_runs.get((request.cookies.get(COOKIE), run_id))
+            job = active_runs.get((session_token(request), run_id))
             if job is None:
                 raise HTTPException(404, "Run is no longer active")
             job.stopping = True
@@ -582,7 +598,7 @@ def create_app(
 
         with run_lock:
             if run_id is not None:
-                job = active_runs.get((request.cookies.get(COOKIE), run_id))
+                job = active_runs.get((session_token(request), run_id))
                 return Running(**({job.kind: with_eta(job.step)} if job else {}))
             return Running(**{kind: with_eta(step) for kind, step in running.items()})
 

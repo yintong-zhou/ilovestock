@@ -12,11 +12,12 @@ from fastapi.testclient import TestClient
 from ilovestock import config as cfgmod
 from ilovestock import inputs, screener, watchlist
 from ilovestock.api import pin as pinmod
-from ilovestock.api.app import ProgressOut, create_app
+from ilovestock.api.app import SESSION_HEADER, ProgressOut, create_app
 from ilovestock.errorlog import CsvLog
 from ilovestock.models import Quality
-from ilovestock.plus import PlusRun
+from ilovestock.plus import PlusResult, PlusRun
 from ilovestock.providers import finviz
+from ilovestock.providers.edgar import DilutedShares
 from ilovestock.providers.finviz import FinvizProvider
 from ilovestock.providers.yahoo import YahooProvider
 from ilovestock.strategy_runs import save_run
@@ -43,10 +44,16 @@ def client(tmp_path, fake_yf, fake_finviz):
     return make_client(tmp_path)
 
 
+def login(client, pin="1234"):
+    response = client.post("/api/pin/unlock", json={"pin": pin})
+    assert response.status_code == 204 and "Set-Cookie" not in response.headers
+    client.headers["Authorization"] = f"Bearer {response.headers[SESSION_HEADER]}"
+    return client
+
+
 def unlocked(client):
     pinmod.PinStore(client.pin_path).set("1234")  # what `ilovestock serve` does in the terminal
-    assert client.post("/api/pin/unlock", json={"pin": "1234"}).status_code == 204
-    return client
+    return login(client)
 
 
 def test_first_visit_asks_for_pin(client):
@@ -69,7 +76,7 @@ def test_pin_format(tmp_path, pin):
 
 def test_cross_origin_refused(client):
     unlocked(client)
-    evil = {"Origin": "http://localhost:5173"}  # another local page, same site for the cookie
+    evil = {"Origin": "http://127.0.0.1:5173"}
     assert client.get("/api/config", headers=evil).status_code == 403
     own = {"Origin": "http://127.0.0.1"}
     assert client.get("/api/config", headers=own).status_code == 200
@@ -86,8 +93,23 @@ def test_lock_and_unlock(client):
     client.post("/api/pin/lock")
     assert client.get("/api/config").status_code == 401
     assert client.post("/api/pin/unlock", json={"pin": "0000"}).status_code == 401
-    assert client.post("/api/pin/unlock", json={"pin": "1234"}).status_code == 204
+    login(client)
     assert client.get("/api/config").status_code == 200
+
+
+def test_session_uses_only_the_explicit_authorization_header(client):
+    unlocked(client)
+    response = client.get("/api/history")
+    assert response.status_code == 200 and response.headers["Cache-Control"] == "no-store"
+    token = client.headers.pop("Authorization").removeprefix("Bearer ")
+    client.cookies.set("ilovestock_session", token)
+    assert client.get("/api/history").status_code == 401
+
+
+def test_api_keeps_its_schema_without_serving_external_docs_scripts(client):
+    assert client.get("/openapi.json").status_code == 200
+    assert client.get("/docs").status_code == 404
+    assert client.get("/redoc").status_code == 404
 
 
 def test_throttle_after_repeated_failures(client):
@@ -111,12 +133,37 @@ def test_throttle_expires():
 
 def test_change_pin(client):
     unlocked(client)
+    other = login(TestClient(client.app, base_url=str(client.base_url)))
     body = {"current_pin": "0000", "new_pin": "5678"}
     assert client.post("/api/pin/change", json=body).status_code == 401
     body["current_pin"] = "1234"
-    assert client.post("/api/pin/change", json=body).status_code == 204
+    changed = client.post("/api/pin/change", json=body)
+    assert changed.status_code == 204 and "Set-Cookie" not in changed.headers
+    assert other.get("/api/history").status_code == 401
+    assert client.get("/api/config").status_code == 401
+    client.headers["Authorization"] = f"Bearer {changed.headers[SESSION_HEADER]}"
+    assert client.get("/api/config").status_code == 200
     client.post("/api/pin/lock")
-    assert client.post("/api/pin/unlock", json={"pin": "5678"}).status_code == 204
+    assert client.post("/api/pin/unlock", json={"pin": "1234"}).status_code == 401
+    login(client, "5678")
+
+
+def test_simultaneous_pin_changes_have_only_one_winner(client, monkeypatch):
+    monkeypatch.setattr(pinmod, "ITERATIONS", 1000)
+    unlocked(client)
+    other = login(TestClient(client.app, base_url=str(client.base_url)))
+
+    def change(browser, new_pin):
+        return browser.post("/api/pin/change", json={"current_pin": "1234", "new_pin": new_pin})
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        first = pool.submit(change, client, "5678")
+        second = pool.submit(change, other, "4567")
+        results = [(first.result(), "5678"), (second.result(), "4567")]
+    assert sorted(response.status_code for response, _ in results) == [204, 401]
+    winner = next(pin for response, pin in results if response.status_code == 204)
+    login(client, winner)
+    assert client.get("/api/history").status_code == 200
 
 
 def test_untrusted_host_rejected(tmp_path):
@@ -172,6 +219,35 @@ def test_edgar_contact_from_settings_is_used_by_igrowth_plus(
     assert client.get("/api/strategies").json()["edgar_configured"] is False
     missing = client.post(f"/api/{route}", json=run_request)
     assert missing.status_code == 422 and "Settings" in missing.json()["detail"]
+
+
+@pytest.mark.parametrize(
+    "mode, imported, fallback, expected",
+    [
+        ("yahoo", False, False, ["Yahoo Finance"]),
+        ("yahoo", True, False, ["Yahoo Finance", "Finviz"]),
+        ("yahoo", False, True, ["Yahoo Finance", "SEC EDGAR"]),
+        ("sec", False, False, ["Yahoo Finance", "SEC EDGAR", "Finviz"]),
+    ],
+)
+def test_igrowth_plus_analysis_names_its_sources(
+    client, monkeypatch, mode, imported, fallback, expected
+):
+    unlocked(client)
+    as_of = date(2026, 12, 2)
+    row = PlusResult("HZO")
+    if fallback:
+        row.sec_dilution = DilutedShares(as_of, 100, "https://www.sec.gov/")
+    run = PlusRun(as_of, "test", None, None, 1, None, [], {}, [row], [], fundamentals_source=mode)
+    monkeypatch.setattr("ilovestock.api.app.run_plus", lambda *a, **k: run)
+    monkeypatch.setattr(finviz, "screener_tickers", lambda *a, **k: ["HZO"])
+    body = {"tickers": ["HZO"], "profile": "improved"}
+    if imported:
+        body["finviz_url"] = "https://finviz.com/screener.ashx"
+    response = client.post("/api/analyze", json=body)
+    response.raise_for_status()
+    assert [source.split(":")[0] for source in response.json()["sources"]] == expected
+    assert bool(response.json()["finviz_warning"]) == ("Finviz" in expected)
 
 
 def test_legacy_baseline_is_equivalent_to_picking_with_yoy(client):
@@ -616,7 +692,7 @@ def test_stop_run_is_scoped_and_discards_partial_results(
     monkeypatch.setattr(screener, "candidates", lambda *a, **k: ["HZO", "NEXT"])
     client = unlocked(make_client(tmp_path, Picking(YahooProvider()), plus_provider=Improved()))
     other = TestClient(client.app, base_url="http://127.0.0.1")
-    assert other.post("/api/pin/unlock", json={"pin": "1234"}).status_code == 204
+    login(other)
     run_id = str(uuid4())
     progress_url = f"/api/progress?run_id={run_id}"
     stop_url = f"/api/progress/{run_id}/stop"

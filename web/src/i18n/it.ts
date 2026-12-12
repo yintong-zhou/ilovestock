@@ -447,6 +447,7 @@ export const it: typeof en = {
     exclusion: 'Controlli di esclusione',
     entryChecks: 'Controlli di ingresso',
     expired: 'L’apertura prevista è passata. Questo setup è scaduto.',
+    quoteAfterClose: 'I dati aziendali rilevati dopo la chiusura valgono solo per la scorecard.',
     signalOn: '{{kind}} il {{date}}',
     pivotLine: 'Pivot {{source}} ${{pivot}}. Minimo di riferimento ${{low}}.',
     baseType: ' Base di tipo {{type}}.',

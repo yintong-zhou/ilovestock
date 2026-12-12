@@ -50,6 +50,17 @@ def session_close(session: date) -> datetime:
     return datetime.combine(session, time(13 if early else 16), NY)
 
 
+def market_now() -> datetime:
+    return datetime.now(NY)
+
+
+def last_closed_session(now: datetime) -> date:
+    now = now.astimezone(NY)
+    calendar = sessions(now.date() - timedelta(days=10), now.date())
+    last_day = calendar[-1].date()
+    return last_day if session_close(last_day) <= now else calendar[-2].date()
+
+
 def last_week_session(day: date) -> date:
     monday = day - timedelta(days=day.weekday())
     return sessions(monday, monday + timedelta(days=4))[-1].date()

@@ -446,6 +446,7 @@ export const en = {
     exclusion: 'Exclusion checks',
     entryChecks: 'Entry checks',
     expired: 'The scheduled opening has passed. This setup has expired.',
+    quoteAfterClose: 'The company snapshot was observed after the close and supports the scorecard only.',
     signalOn: '{{kind}} on {{date}}',
     pivotLine: '{{source}} pivot ${{pivot}}. Reference low ${{low}}.',
     baseType: ' Base type {{type}}.',

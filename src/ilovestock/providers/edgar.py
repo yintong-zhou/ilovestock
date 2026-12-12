@@ -8,7 +8,7 @@ import re
 import time
 from collections import defaultdict
 from collections.abc import Callable, Iterable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date
 from pathlib import Path
 from tempfile import NamedTemporaryFile
@@ -68,8 +68,18 @@ _QUARTER_ONLY = {
 }
 _CASH_TOTAL = ("CashCashEquivalentsAndShortTermInvestments",)
 _CASH = ("CashAndCashEquivalentsAtCarryingValue",)
-_SHORT_INVESTMENTS = ("ShortTermInvestments", "MarketableSecuritiesCurrent")
-_DEBT_TOTAL = ("DebtAndCapitalLeaseObligations", "DebtAndFinanceLeaseObligations")
+# DebtSecuritiesCurrent is an asset: debt securities held, e.g. NVIDIA's marketable securities.
+_SHORT_INVESTMENTS = (
+    "ShortTermInvestments",
+    "MarketableSecuritiesCurrent",
+    "DebtSecuritiesCurrent",
+)
+_DEBT_TOTAL = (
+    "DebtAndCapitalLeaseObligations",
+    "DebtAndFinanceLeaseObligations",
+    "DebtLongtermAndShorttermCombinedAmount",
+)
+_LONG_TERM_TOTAL = ("LongTermDebt",)
 _CURRENT_DEBT = ("DebtCurrent",)
 _LONG_TERM_CURRENT = ("LongTermDebtCurrent", "LongTermDebtAndFinanceLeaseObligationsCurrent")
 _LONG_TERM_NONCURRENT = (
@@ -77,6 +87,16 @@ _LONG_TERM_NONCURRENT = (
     "LongTermDebtAndFinanceLeaseObligationsNoncurrent",
 )
 _SHORT_BORROWINGS = ("ShortTermBorrowings", "CommercialPaper")
+_DEPRECIATION = "Depreciation"
+_OTHER_DA = "OtherDepreciationAndAmortization"
+_INTANGIBLE_AMORTIZATION = "AmortizationOfIntangibleAssets"
+_LIABILITY_TAGS = ("Liabilities", "LiabilitiesCurrent", "LiabilitiesNoncurrent")
+_BALANCE_TOTAL = "LiabilitiesAndStockholdersEquity"
+# Equity with noncontrolling interest first: the residual then also keeps any mezzanine equity.
+_EQUITY = (
+    "StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest",
+    "StockholdersEquity",
+)
 
 
 @dataclass(frozen=True)
@@ -165,7 +185,7 @@ def _sum_facts(facts: tuple[_Fact | None, ...]) -> _Fact | None:
     known = [fact for fact in facts if fact is not None]
     first = known[0]
     return _Fact(
-        None,
+        first.start,
         first.end,
         max(f.filed for f in known),
         first.accession,
@@ -259,11 +279,34 @@ def _debt(facts: dict[str, _Fact]) -> _Fact | None:
             _alternative(facts, _SHORT_BORROWINGS),
         )
     )
-    return _alternative(facts, _DEBT_TOTAL) or _sum_facts(
-        (
-            current,
-            _alternative(facts, _LONG_TERM_NONCURRENT),
+    return (
+        _alternative(facts, _DEBT_TOTAL)
+        or _sum_facts((current, _alternative(facts, _LONG_TERM_NONCURRENT)))
+        or _sum_facts(
+            (_alternative(facts, _LONG_TERM_TOTAL), _alternative(facts, _SHORT_BORROWINGS))
         )
+    )
+
+
+def _combined_da(base: list[_Fact], amortization: list[_Fact]) -> list[_Fact]:
+    by_period = {(fact.accession, fact.start, fact.end): fact for fact in amortization}
+    return [
+        combined
+        for fact in base
+        if (other := by_period.get((fact.accession, fact.start, fact.end))) is not None
+        and (combined := _sum_facts((fact, other))) is not None
+    ]
+
+
+def _liabilities(facts: dict[str, _Fact]) -> _Fact | None:
+    """Total liabilities, or the balance-sheet total less equity: never below the liabilities."""
+    total, current, noncurrent = (facts.get(tag) for tag in _LIABILITY_TAGS)
+    equity = _alternative(facts, _EQUITY)
+    residual = None if equity is None else replace(equity, value=-equity.value)
+    return (
+        total
+        or _sum_facts((current, noncurrent))
+        or _sum_facts((facts.get(_BALANCE_TOTAL), residual))
     )
 
 
@@ -289,15 +332,22 @@ def parse_companyfacts(raw: dict, cutoff: date) -> list[Quarter]:
     cash_tags = (*_CASH_TOTAL, *_CASH, *_SHORT_INVESTMENTS)
     debt_tags = (
         *_DEBT_TOTAL,
+        *_LONG_TERM_TOTAL,
         *_CURRENT_DEBT,
         *_LONG_TERM_CURRENT,
         *_LONG_TERM_NONCURRENT,
         *_SHORT_BORROWINGS,
     )
-    point_tags = (*cash_tags, *debt_tags, *(tag for names in _POINTS.values() for tag in names))
+    point_tags = (*cash_tags, *debt_tags, *_LIABILITY_TAGS, _BALANCE_TOTAL)
+    point_tags += tuple(tag for names in _POINTS.values() for tag in names)
     flows = {
         tag: _read_facts(gaap, tag, "USD", cutoff) for aliases in _FLOWS.values() for tag in aliases
     }
+    depreciation, other_da, amortization = (
+        _read_facts(gaap, tag, "USD", cutoff)
+        for tag in (_DEPRECIATION, _OTHER_DA, _INTANGIBLE_AMORTIZATION)
+    )
+    split_da = [_combined_da(series, amortization) for series in (depreciation, other_da)]
     points = {tag: _read_facts(gaap, tag, "USD", cutoff) for tag in point_tags}
     quarter_only = {
         key: _read_facts(gaap, tag, unit, cutoff) for key, (tag, unit) in _QUARTER_ONLY.items()
@@ -322,6 +372,11 @@ def parse_companyfacts(raw: dict, cutoff: date) -> list[Quarter]:
             key: _flow((flows[tag] for tag in tags), end, previous, additive=True)
             for key, tags in _FLOWS.items()
         }
+        if observed["depreciation_amortization"] is None:
+            observed["depreciation_amortization"] = _flow(split_da, end, previous, additive=True)
+        observed["depreciation_amortization_lower_bound"] = _flow(
+            (depreciation, other_da, amortization), end, previous, additive=True
+        )
         observed.update(
             {
                 key: _flow((series,), end, previous, additive=False)
@@ -339,9 +394,13 @@ def parse_companyfacts(raw: dict, cutoff: date) -> list[Quarter]:
         for key, tags, combine in (
             ("cash_and_short_term_investments", cash_tags, _cash),
             ("total_debt", debt_tags, _debt),
+            ("debt_upper_bound", (*_LIABILITY_TAGS, _BALANCE_TOTAL, *_EQUITY), _liabilities),
         ):
             combinations = (combine(r) for r in _accessions(points, tags, end).values())
             observed[key] = _latest(r for r in combinations if r is not None)
+        observed["cash_lower_bound"] = _latest(
+            r for r in points[_CASH[0]] if r.end == end and r.start is None
+        )
         period_accessions = {
             r.accession for r in period_facts if r.end == end and (r.filed - end).days <= 120
         }

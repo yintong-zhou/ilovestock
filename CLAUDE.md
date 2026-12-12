@@ -56,8 +56,8 @@ CachedProvider(FinvizProvider(YahooProvider()))
 - `providers/finviz.py`:
   - **Fundamentals:** Finviz first, per field, with Yahoo as the fallback. Each value records its
     source in `Fundamentals.sources`. A failed fetch from either source sets `Fundamentals.note`.
-  - **Note semantics:** a non-empty `note` means "fetch error". `CachedProvider` does not cache
-    that snapshot and the screener lists the ticker under `errors`, not as failing the rules.
+  - **Note semantics:** a non-empty `note` marks a fetch error. Both analysis and the screener
+    report it as a data error. The cache and analysis history skip those results.
   - **Quote pages:** `get_stock()` fetches the page itself, through the proxies with TLS verified
     (the lib uses `verify=False`), puts it in `finviz.main_func.STOCK_PAGE` for the lib's parser
     and pops it afterwards. Tests patch `ilovestock.providers.finviz.get_stock`.
@@ -85,9 +85,10 @@ ticker (`TickerAnalysis.error`); only a benchmark (^GSPC) failure aborts a batch
    bucket that cannot drop a stock the exact rules would keep. Dividends and market cap are not
    filtered on Finviz.
 2. Request the rows sorted by market cap descending (`o=-marketcap`) through
-   `finviz.screener_rows`. Pages overlap by 5 rows (`r` = 1, 16, 31…). Each page must start at the
-   requested row, be sorted, and have as many parsed rows as tickers; otherwise
-   `FinvizError`, never a silent partial list.
+   `finviz.screener_rows`. Pages overlap by 5 rows (`r` = 1, 16, 31…). If Finviz rounds down
+   the start row to a standard page boundary, the screener continues in steps of 20 rows.
+   An unexpected start row, unsorted page, or mismatch between parsed rows and tickers raises
+   `FinvizError`.
 3. `candidates()` skips large/giant caps and stops at the first nano. It uses the same bands as the
    Market cap rule. Limits: config `max_candidates` (100, editable in Settings) and `MAX_ROWS`
    (1000). With `include_large` (`--include-large`, web checkbox) large/giant are kept, the cap is
@@ -118,7 +119,8 @@ ticker (`TickerAnalysis.error`); only a benchmark (^GSPC) failure aborts a batch
 **Web.**
 
 - **API contract:** `api/app.py` exposes `/api/*` behind a PIN session (`api/pin.py`) and
-  TrustedHost (127.0.0.1/localhost only). Its Pydantic models define the API ↔ frontend contract,
+  TrustedHost (127.0.0.1/localhost only). The frontend stores the credential in `sessionStorage`
+  and sends it in the `Authorization` header. Pydantic models define the API ↔ frontend contract,
   which `web/src/types.ts` mirrors.
 - **Routing:** `web/src/App.tsx` uses hash routes (`#page/arg`).
 - **Shared state in App:** App owns the state that must survive page changes. That covers
@@ -154,6 +156,6 @@ ticker (`TickerAnalysis.error`); only a benchmark (^GSPC) failure aborts a batch
   - point `USERPROFILE` (or `HOME`) at a temp directory;
   - for the server, use `create_app(pin_path=..., config_path=..., history_path=..., provider=...)`
     with `PinStore(path).set("1234")`.
-- After adding a field to `Fundamentals`, today's cached JSON still loads because new fields have
-  defaults, but those fields stay empty until the next day's fetch.
+- Fundamentals cache entries include the fiscal quarter dates. Older entries without dates trigger
+  a fresh fetch so QoQ and YoY comparisons can match the right periods.
 - Session handoffs live in `docs/handoff/`; the latest one says where work stopped.

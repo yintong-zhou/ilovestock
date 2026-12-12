@@ -1,8 +1,9 @@
 """Offline fakes from recorded responses in tests/fixtures (execution/record_fixtures.py)."""
 
 import json
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import pandas as pd
 import pytest
@@ -36,6 +37,9 @@ class FakeTicker:
     def history(self, **_):
         return raw_history(self.ticker)
 
+    def get_earnings_dates(self, **_):
+        return pd.DataFrame()
+
     history_metadata = {"currency": "USD"}
 
     @property
@@ -57,6 +61,8 @@ class FakeTicker:
 @pytest.fixture
 def fake_yf(monkeypatch):
     monkeypatch.setattr("ilovestock.providers.yahoo.yf.Ticker", FakeTicker)
+    now = datetime(2026, 10, 20, 12, tzinfo=ZoneInfo("America/New_York"))
+    monkeypatch.setattr("ilovestock.market_calendar.market_now", lambda: now)
 
 
 @pytest.fixture

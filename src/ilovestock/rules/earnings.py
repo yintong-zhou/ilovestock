@@ -25,19 +25,17 @@ def earnings(next_earnings: date | None, today: date, source: str = "") -> Crite
 
 
 def post_earnings(
-    last: date | None, after_close: bool | None, daily: pd.DataFrame, next_source: str = ""
+    last: date | None, after_close: bool | None, daily: pd.DataFrame, source: str = ""
 ) -> CriterionResult:
     name = "After last earnings"
     thr = f"{REACTION_SESSIONS} session, {BIG_REACTION_SESSIONS} if move >= {BIG_REACTION_PCT}%"
     if last is None:
-        if next_source == "Finviz":  # Finviz shows the last report until the next is announced
-            value, note = "no recent report", "next report already announced"
-            return CriterionResult(name, Status.PASS, value, thr, f"source: Finviz; {note}")
         return CriterionResult(name, Status.ND, None, thr, "last report date not available")
     closes = daily["Close"]
     day = pd.Timestamp(last)
-    reaction = closes[closes.index > day] if after_close else closes[closes.index >= day]
-    timing = "after close" if after_close else "before open"
+    # Unknown timing uses the next session, the same conservative rule as after-close releases.
+    reaction = closes[closes.index >= day] if after_close is False else closes[closes.index > day]
+    timing = {True: "after close", False: "before open", None: "time unknown"}[after_close]
     if reaction.empty:
         return CriterionResult(
             name, Status.FAIL, f"{last} ({timing})", thr, "waiting for the reaction"
@@ -49,5 +47,5 @@ def post_earnings(
     need = BIG_REACTION_SESSIONS if abs(move) >= BIG_REACTION_PCT else REACTION_SESSIONS
     sessions = len(reaction)  # completed sessions since the report, reaction day included
     value = f"{last} ({timing}), move {move:+.1f}%, {sessions} sessions"
-    return CriterionResult(name, Status.PASS if sessions >= need else Status.FAIL, value, thr,
-                           f"source: Finviz; needs {need}")  # fmt: skip
+    note = f"source: {source}; needs {need}" if source else f"needs {need}"
+    return CriterionResult(name, Status.PASS if sessions >= need else Status.FAIL, value, thr, note)

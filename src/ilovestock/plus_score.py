@@ -141,6 +141,25 @@ def fundamental_metrics(quarters: list[dict], price: float, cfg: dict) -> dict:
     leverage = None
     if None not in (ebitda, net_debt):
         leverage = net_debt / ebitda if ebitda > 0 else (0 if net_debt <= 0 else math.inf)
+    leverage_upper = None
+    if leverage is None:
+        # Reported liabilities and unrestricted cash bound net debt without estimating a component.
+        debt_upper = debt if debt is not None else q("debt_upper_bound", 0)
+        cash_lower = cash if cash is not None else q("cash_lower_bound", 0)
+        if ebitda is None and ebit is not None:
+            parts = [q("depreciation_amortization", k) for k in range(4)]
+            parts = [
+                value if value is not None else q("depreciation_amortization_lower_bound", k)
+                for k, value in enumerate(parts)
+            ]
+            if all(part is not None and part >= 0 for part in parts):
+                ebitda = ebit + sum(parts)
+        if debt_upper is not None and cash_lower is not None and min(debt_upper, cash_lower) >= 0:
+            net_upper = debt_upper - cash_lower
+            if ebitda is not None and ebitda > 0 and net_upper > 0:
+                leverage_upper = net_upper / ebitda
+            elif net_upper <= 0 and ebitda is not None:
+                leverage_upper = 0.0
     fcf_margin = _ratio(curr_fcf, revenue)
     sales_ratio = _ratio(revenue, prior_revenue)
     cur_shares, prev_shares = q("shares_diluted_weighted", 0), q("shares_diluted_weighted", 4)
@@ -172,6 +191,7 @@ def fundamental_metrics(quarters: list[dict], price: float, cfg: dict) -> dict:
         "eps_sequential": sequential("eps_diluted", True),
         "market_cap": cap,
         "nd_ebitda": leverage,
+        "nd_ebitda_upper_bound": leverage_upper,
         "cfo": cfo,
         "cash_runway_years": runway,
         "dilution_yoy": diluted,
@@ -246,13 +266,17 @@ def knockouts(metrics: dict, cfg: dict) -> list[Check]:
     debt, cfo, runway, dilution = (
         metrics.get(f) for f in ("nd_ebitda", "cfo", "cash_runway_years", "dilution_yoy")
     )
+    limit = k["max_net_debt_to_ebitda"]
+    leverage = check(
+        "KO-01", debt, debt is not None and debt <= limit, f"Net debt / EBITDA ≤ {limit:g}"
+    )
+    upper = metrics.get("nd_ebitda_upper_bound")
+    if debt is None and upper is not None and upper <= limit:
+        leverage = check(
+            "KO-01", upper, True, f"Conservative upper bound for net debt / EBITDA ≤ {limit:g}"
+        )
     return [
-        check(
-            "KO-01",
-            debt,
-            debt is not None and debt <= k["max_net_debt_to_ebitda"],
-            f"Net debt / EBITDA ≤ {k['max_net_debt_to_ebitda']:g}",
-        ),
+        leverage,
         Check("KO-02", CriterionStatus.NA, "Operating cash flow is nonnegative")
         if cfo is not None and cfo >= 0
         else check(

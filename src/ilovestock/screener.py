@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from datetime import date
 
 from ilovestock import inputs
-from ilovestock.analysis import Progress, fundamental_checks
+from ilovestock.analysis import Progress, checked_fundamentals, fundamental_checks
 from ilovestock.config import Config
 from ilovestock.models import Quality, Status
 from ilovestock.providers import finviz
@@ -132,16 +132,12 @@ def screen(
         if progress:
             progress(f"Checking fundamentals: {t} ({i + 1} of {n})", i, n)
         try:
-            fund = provider.fundamentals(t)
-            if fund.note:  # a source failed (e.g. Finviz 429): a fetch error, not a failed rule
-                logger.warning("Skipped: %s", fund.note, extra={"ticker": t})
-                errors.append(t)
-                continue
+            fund = checked_fundamentals(provider, t)
             daily = provider.history(t, SCREEN_PERIOD)
             fund_results, earn = fundamental_checks(fund, daily, cfg, today)
             q = quality(fund)
-        except Exception:  # unofficial sources: skip the ticker, keep the search going
-            logger.warning("Skipped: data error", exc_info=True, extra={"ticker": t})
+        except Exception as e:  # unofficial sources: skip the ticker, keep the search going
+            logger.warning("Skipped: %s", e, exc_info=True, extra={"ticker": t})
             errors.append(t)
             continue
         checked = [c for c in fund_results if not (include_large and c.name == "Market cap")]

@@ -16,6 +16,7 @@ import finviz
 import lxml.html
 import pandas as pd
 
+from ilovestock import market_calendar
 from ilovestock.models import Fundamentals
 from ilovestock.providers import proxies
 from ilovestock.providers.base import HISTORY_PERIOD, MarketDataProvider
@@ -118,13 +119,13 @@ class FinvizProvider:
     @property
     def today(self) -> date:
         """Read per call: `serve` keeps one provider alive across days."""
-        return self._today or date.today()
+        return self._today or market_calendar.market_now().date()
 
     def history(self, ticker: str, period: str = HISTORY_PERIOD) -> pd.DataFrame:
         return self.fallback.history(ticker, period)
 
     def fundamentals(self, ticker: str) -> Fundamentals:
-        notes = []  # a non-empty note keeps the snapshot out of the cache and the screener
+        notes = []  # a non-empty note marks a failed snapshot
         try:
             base = self.fallback.fundamentals(ticker)
         except Exception as e:
@@ -133,7 +134,7 @@ class FinvizProvider:
             logger.warning("Yahoo fundamentals failed", exc_info=True, extra={"ticker": ticker})
         sources = {
             k: "Yahoo"
-            for k in ("roe_pct", "market_cap", "next_earnings", "inst_own_pct")
+            for k in ("roe_pct", "market_cap", "next_earnings", "last_earnings", "inst_own_pct")
             if getattr(base, k) is not None
         }
         today = self.today
@@ -144,6 +145,11 @@ class FinvizProvider:
             notes.append(f"Finviz error: {e}")
             logger.warning("Finviz quote page failed", exc_info=True, extra={"ticker": ticker})
         found = {k: v for k, v in fv.items() if v is not None}
+        if base.last_earnings is not None and (
+            "last_earnings" not in found or base.last_earnings > found["last_earnings"]
+        ):
+            found.pop("last_earnings", None)
+            found.pop("last_earnings_amc", None)
         sources.update(dict.fromkeys(found, "Finviz"))
         note = "; ".join(notes)
         return dataclasses.replace(base, **found, sources=sources, note=note, fetched=today)
@@ -210,10 +216,12 @@ def _screener_page(url: str, row: int) -> str:
 def screener_rows(url: str) -> Iterator[tuple[str, float | None]]:
     """Rows of one of our screener URLs, sorted by market cap descending, each ticker once.
 
-    Pages are fetched only as the caller reads them. Caps move between two requests, so pages
-    overlap by OVERLAP rows and the order is checked within a page (one snapshot), not across.
+    Pages are fetched only as the caller reads them. Overlapping pages help catch stocks that
+    move between requests. If Finviz rounds down the requested row, use standard pages instead.
+    Market cap order is checked within each page because caps can change between requests.
     """
     seen: set[str] = set()
+    step = PAGE_SIZE - OVERLAP
     row, total = 1, 1
     while row <= total:
         html = _screener_page(url, row)
@@ -223,8 +231,11 @@ def screener_rows(url: str) -> Iterator[tuple[str, float | None]]:
             raise FinvizError("no rows: no stock matches the filters, or the Finviz page changed")
         if len(rows) != len(tickers):  # a row the parser missed would be silently dropped
             raise FinvizError("screener page changed: rows not recognized")
-        if (first := first_row_number(html)) != row:  # the overlap needs r as asked
-            raise FinvizError(f"screener page changed: page starts at row {first}, not {row}")
+        if (first := first_row_number(html)) != row:
+            page_start = row - (row - 1) % PAGE_SIZE
+            if first != page_start:
+                raise FinvizError(f"screener page changed: page starts at row {first}, not {row}")
+            row, step = page_start, PAGE_SIZE
         caps = [c for _, c in rows if c is not None]
         if caps != sorted(caps, reverse=True):  # stopping at the first nano needs this order
             raise FinvizError("Finviz rows not sorted by market cap: page changed")
@@ -232,7 +243,9 @@ def screener_rows(url: str) -> Iterator[tuple[str, float | None]]:
             if t not in seen:
                 seen.add(t)
                 yield t, cap
-        row += PAGE_SIZE - OVERLAP
+        if row + len(rows) > total:
+            break
+        row += step
 
 
 def screener_tickers(

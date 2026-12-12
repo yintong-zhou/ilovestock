@@ -7,9 +7,10 @@ from datetime import date
 
 import pandas as pd
 
+from ilovestock import market_calendar
 from ilovestock.config import Config
 from ilovestock.models import Bar, CriterionResult, Fundamentals, TickerAnalysis, Verdict
-from ilovestock.providers.base import BENCHMARK, MarketDataProvider
+from ilovestock.providers.base import BENCHMARK, DataError, MarketDataProvider
 from ilovestock.quality import quality
 from ilovestock.rules.earnings import earnings, post_earnings
 from ilovestock.rules.fundamental import fundamental
@@ -20,6 +21,23 @@ from ilovestock.rules.verdict import verdict
 logger = logging.getLogger(__name__)
 # progress(text, done, total): what is running and how far; total 0 = not known yet
 Progress = Callable[[str, int, int], None]
+
+
+def checked_fundamentals(provider: MarketDataProvider, ticker: str) -> Fundamentals:
+    fund = provider.fundamentals(ticker)
+    if fund.note:
+        raise DataError(fund.note)
+    return fund
+
+
+def _require_close(close: pd.Series, ticker: str, expected: date) -> None:
+    if close.empty:
+        raise DataError(f"{ticker}: no closing price for {expected}")
+    latest = close.index[-1].date()
+    if latest != expected:
+        raise DataError(f"{ticker}: latest closing price is from {latest}, expected {expected}")
+    if not math.isfinite(close.iloc[-1]) or close.iloc[-1] <= 0:
+        raise DataError(f"{ticker}: invalid closing price for {expected}")
 
 
 def close_bars(daily: pd.DataFrame, limit: int) -> list[Bar]:
@@ -46,19 +64,26 @@ def analyze(
     cfg: Config,
     today: date,
     allow_missing: bool = False,
+    *,
+    expected_session: date | None = None,
 ) -> TickerAnalysis:
     try:
+        expected = expected_session or market_calendar.last_closed_session(
+            market_calendar.market_now()
+        )
         daily = provider.history(ticker)
-        fund = provider.fundamentals(ticker)
+        _require_close(daily["Close"], ticker, expected)
+        _require_close(bench_close, BENCHMARK, expected)
+        fund = checked_fundamentals(provider, ticker)
     except Exception as e:  # unofficial sources: report per ticker, keep going
         logger.warning("Data error", exc_info=True, extra={"ticker": ticker})
         return TickerAnalysis(ticker, Verdict.NO_BUY, [f"Data error: {e}"], error=str(e))
 
     try:
         fund_results, earn = fundamental_checks(fund, daily, cfg, today)
-        next_source = fund.sources.get("next_earnings", "")
+        last_source = fund.sources.get("last_earnings", "")
         tech_results = technical(daily, bench_close) + [
-            post_earnings(fund.last_earnings, fund.last_earnings_amc, daily, next_source)
+            post_earnings(fund.last_earnings, fund.last_earnings_amc, daily, last_source)
         ]
         plan = trade_plan(daily, cfg)
         v, reasons = verdict(fund_results, tech_results, earn, plan, allow_missing)
@@ -99,10 +124,14 @@ def analyze_many(
     n = len(tickers)
     if progress:
         progress("Loading the S&P 500 benchmark", 0, n)
+    expected = market_calendar.last_closed_session(market_calendar.market_now())
     bench = provider.history(BENCHMARK)["Close"]
+    _require_close(bench, BENCHMARK, expected)
     results = []
     for i, t in enumerate(tickers):
         if progress:
             progress(f"Analyzing {t} ({i + 1} of {n})", i, n)
-        results.append(analyze(t, provider, bench, cfg, today, allow_missing))
+        results.append(
+            analyze(t, provider, bench, cfg, today, allow_missing, expected_session=expected)
+        )
     return results

@@ -196,7 +196,8 @@ function ResultDetail({ result, screening, onApiError }: {
           <ul className="list-disc space-y-1 pl-5 text-sm text-muted">
             {result.entry_reasons.map((reason) => (
               <li key={reason}>
-                {reason === 'SIGNAL_OPEN_ALREADY_PASSED' ? t('plus.expired') : reason}
+                {reason === 'SIGNAL_OPEN_ALREADY_PASSED' ? t('plus.expired')
+                  : reason === 'QUOTE_OBSERVED_AFTER_CLOSE' ? t('plus.quoteAfterClose') : reason}
                 <InfoTip name={reason} />
               </li>
             ))}

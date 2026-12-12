@@ -1,25 +1,28 @@
 """Quality of growth: ROIC and 1-year operating margin change, scored by rank within a group."""
 
+from datetime import date
 from statistics import mean
 
 from ilovestock.models import Fundamentals, Quality
+from ilovestock.rules.fundamental import comparison_quarter
 
 
 def margin_change(
-    sales: list[float | None], operating_income: list[float | None]
+    sales: list[float | None], operating_income: list[float | None], ends: list[date]
 ) -> tuple[float | None, float | None, float | None]:
     """(latest margin %, same quarter a year earlier %, change in points); quarters newest first."""
-    if len(sales) < 5 or len(operating_income) < 5:
+    ago = comparison_quarter(ends, "yoy")
+    if ago is None or min(len(sales), len(operating_income)) <= ago:
         return None, None, None
-    pairs = [(sales[i], operating_income[i]) for i in (0, 4)]
+    pairs = [(sales[i], operating_income[i]) for i in (0, ago)]
     if any(s is None or op is None or s <= 0 for s, op in pairs):
         return None, None, None
-    now, ago = (op / s * 100 for s, op in pairs)
-    return round(now, 2), round(ago, 2), round(now - ago, 2)
+    now, previous = (op / s * 100 for s, op in pairs)
+    return round(now, 2), round(previous, 2), round(now - previous, 2)
 
 
 def quality(f: Fundamentals) -> Quality:
-    return Quality(f.roic_pct, *margin_change(f.sales, f.operating_income))
+    return Quality(f.roic_pct, *margin_change(f.sales, f.operating_income, f.quarter_ends))
 
 
 def ranks(values: list[float | None]) -> list[int | None]:

@@ -32,7 +32,10 @@ def parse_formats(text: str) -> list[str]:
 
 def data_date(results: list[TickerAnalysis]) -> str:
     dates = [r.data_date for r in results if r.data_date]
-    return str(max(dates)) if dates else "N/D"
+    if not dates:
+        return "N/D"
+    first, last = min(dates), max(dates)
+    return str(last) if first == last else f"{first} – {last}"
 
 
 def to_json(results: list[TickerAnalysis], cfg: Config, now: datetime) -> str:
@@ -185,8 +188,21 @@ def write_reports(
     return paths
 
 
+def plus_sources(run: PlusRun, *, finviz_import: bool = False) -> list[str]:
+    sources = ["Yahoo Finance: prices, benchmark, exchange rate, classification and estimates"]
+    if run.fundamentals_source == "sec":
+        sources.extend(["SEC EDGAR: quarterly fundamentals", "Finviz: ownership data"])
+    else:
+        sources[0] += ", quarterly fundamentals and ownership data"
+        if any(row.sec_dilution is not None for row in run.results):
+            sources.append("SEC EDGAR: share dilution fallback")
+    if finviz_import:
+        sources.append("Finviz: ticker import")
+    return sources
+
+
 def write_plus_reports(
-    run: PlusRun, formats: list[str], out_dir: Path, now: datetime
+    run: PlusRun, formats: list[str], out_dir: Path, now: datetime, *, finviz_import: bool = False
 ) -> list[Path]:
     run_dir = _new_dir(out_dir, f"{now:%Y-%m-%d_%H%M}-improved")
     headers = (
@@ -234,13 +250,7 @@ def write_plus_reports(
     notes = [
         NOTICE,
         f"iGrowth+ ({run.weights_version}), session {run.as_of}, regime {run.regime}",
-        "Sources: Yahoo Finance, Finviz"
-        + (
-            ", SEC EDGAR"
-            if run.fundamentals_source == "sec"
-            or any(row.sec_dilution is not None for row in run.results)
-            else ""
-        ),
+        "Sources: " + " | ".join(plus_sources(run, finviz_import=finviz_import)),
     ]
     for fmt in formats:
         path = run_dir / FORMATS[fmt]

@@ -145,9 +145,12 @@ the reference entry, next-open entry limit, and stop.
 By default, the sample includes up to 25 US-listed companies in each of the
 small, mid, large and mega cap bands, ordered by market cap. The scorecard lists
 unavailable fields and the reasons that block an entry. Each result shows the
-quote observation timestamp used. SEC EDGAR mode requires a quote observed by
-the signal session's close and eight consecutive available quarters by default.
-SEC facts with a filing date only are eligible from the next session.
+quote observation timestamp used. SEC EDGAR uses eight consecutive available quarters by default.
+Historical evaluations and entry signals use quotes observed by the signal session's close.
+If that quote is missing for the latest closed session, live Analysis can use a newer snapshot
+for the scorecard, with entry signals blocked. SEC facts with a filing date only are eligible
+from the next session. When EDGAR facts only establish a conservative upper bound for
+net debt / EBITDA, KO-01 passes only if the bound is within the configured limit.
 
 The scorecard awards up to three momentum points for a confirmed post-earnings
 reaction. By default, the first session after a release needs an opening gap
@@ -323,6 +326,7 @@ ilovestock serve
 Open the address printed by the server, usually `http://127.0.0.1:3000`. In Windows PowerShell, use `npm.cmd` if `npm` is blocked by the execution policy.
 
 - **PIN.** The first `ilovestock serve` asks you to set a PIN (4 to 8 digits) in the terminal, never in the browser: no other program on this computer can claim the app first. It is stored hashed in `~/.config/ilovestock/web_pin.json`, never in clear. After 5 wrong attempts, the next ones wait 30 seconds. Forgot it? Run `ilovestock pin reset`, then `ilovestock serve` again.
+- Each browser tab has its own unlocked session. Reloading keeps that session, and changing the PIN revokes the other sessions on the server.
 - **Dashboard.** View the latest saved verdict per ticker, a ranked chart of the criteria that blocked BUY, and the criteria matrix for the 10 most recent tickers.
 - **Screener and Analysis.** Use the same core as `ilovestock screen` and `ilovestock analyze`. Choose the strategy and the growth basis for each iGrowth Picking run. In Analysis, expand a result with at least two daily closes to see its price chart. The chart shows the iGrowth Picking entry level or the iGrowth+ pivot and base period when available. Select the **i** next to a criterion to see what it measures and why it matters.
 - **History and Logs.** See the strategy used for each saved analysis. Edit or delete iGrowth Picking analyses, review archived results, or choose **Clear history** to delete all saved analyses after confirmation. Use [Logs](#error-log) to find warnings and errors.

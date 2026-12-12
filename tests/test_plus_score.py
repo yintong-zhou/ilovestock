@@ -162,3 +162,45 @@ def test_yahoo_metrics_compare_only_split_free_quarters(cfg):
     assert m["dilution_yoy"] == pytest.approx(0.0764, abs=1e-4)
     m = yahoo_metrics(values, cfg, split_free=False)
     assert m["eps_growth_latest"] is None and m["dilution_yoy"] is None
+
+
+def _bounded(debt_upper, cash_lower, da_floor):
+    return [
+        {
+            "operating_income": 10,
+            "depreciation_amortization_lower_bound": da_floor,
+            "debt_upper_bound": debt_upper,
+            "cash_lower_bound": cash_lower,
+        }
+        for _ in range(4)
+    ]
+
+
+@pytest.mark.parametrize(
+    ("debt_upper", "cash_lower", "code"),
+    [(100, 20, "KO-01"), (300, 20, "KO-01_MISSING_DATA"), (10, 50, "KO-01")],
+    ids=["bound-within-limit", "bound-over-limit-stays-unknown", "net-cash"],
+)
+def test_ko01_passes_only_when_the_conservative_bound_is_within_the_limit(
+    cfg, debt_upper, cash_lower, code
+):
+    from ilovestock.plus_score import CriterionStatus, fundamental_metrics, knockouts
+
+    # EBITDA floor = 4 * (10 + 2) = 48; limit 3.0 -> net debt bound must be <= 144.
+    metrics = fundamental_metrics(_bounded(debt_upper, cash_lower, 2), 50, cfg)
+    assert metrics["nd_ebitda"] is None
+    [ko01] = [r for r in knockouts(metrics, cfg) if r.code.startswith("KO-01")]
+    assert ko01.code == code
+    if code == "KO-01":
+        assert ko01.status == CriterionStatus.PASS
+        assert "upper bound" in ko01.reason
+
+
+def test_exact_leverage_ignores_the_bound(cfg):
+    from ilovestock.plus_score import fundamental_metrics, knockouts
+
+    quarters = _bounded(10, 50, 2)
+    for q in quarters:
+        q.update(total_debt=500, cash_and_short_term_investments=0, depreciation_amortization=2)
+    [ko01] = knockouts(fundamental_metrics(quarters, 50, cfg), cfg)[:1]
+    assert ko01.code == "KO-01" and ko01.status.name == "FAIL", ko01

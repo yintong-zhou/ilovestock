@@ -5,7 +5,7 @@ import logging
 import re
 from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
-from datetime import date, datetime, time, timedelta
+from datetime import date, datetime, timedelta
 from itertools import islice
 from pathlib import Path
 from threading import Lock
@@ -13,12 +13,19 @@ from threading import Lock
 import pandas as pd
 import yfinance as yf
 
-from ilovestock.market_calendar import session_close, sessions
+from ilovestock.market_calendar import last_closed_session, session_close, sessions
 from ilovestock.providers import finviz, proxies
 from ilovestock.providers.base import HISTORY_PERIOD, DataError
 from ilovestock.providers.cache import _replace
 from ilovestock.providers.edgar import DilutedShares, EdgarProvider, Quarter
-from ilovestock.providers.yahoo import COLUMNS, MARKET_TZ, _num, drop_partial_bar, session_end
+from ilovestock.providers.yahoo import (
+    COLUMNS,
+    MARKET_TZ,
+    _num,
+    drop_partial_bar,
+    earnings_dates,
+    session_end,
+)
 from ilovestock.screener import GROWTH_OVER, ROE_OVER, _over
 
 logger = logging.getLogger(__name__)
@@ -282,52 +289,8 @@ def _estimates(ticker, estimates: pd.DataFrame, info: dict, as_of: date) -> tupl
     return averages[0], averages[1], growth, trend
 
 
-def _earnings_dates(
-    events: pd.DataFrame, calendar: dict, observed: pd.Timestamp
-) -> tuple[date | None, date | None, bool | None]:
-    upcoming = set()
-    reported = []
-    for timestamp, event in events.iterrows():
-        if not isinstance(timestamp, pd.Timestamp) or pd.isna(timestamp):
-            continue
-        actual = _num(event.get("Reported EPS"))
-        if timestamp.tzinfo is None:
-            if actual is not None and timestamp.date() < observed.date():
-                reported.append((timestamp, None))
-            elif actual is None and timestamp.date() >= observed.date():
-                upcoming.add(timestamp.date())
-            continue
-        timestamp = timestamp.tz_convert(MARKET_TZ)
-        if timestamp > observed and actual is None:
-            upcoming.add(timestamp.date())
-        elif timestamp <= observed and actual is not None:
-            close = _scheduled_close(timestamp.date())
-            after_close = (
-                True
-                if close is not None and timestamp >= close
-                else False
-                if time(0) < timestamp.time() < time(9, 30)
-                else None
-            )
-            reported.append((timestamp, after_close))
-    reported.sort(key=lambda row: (row[0].date(), row[0].time()))
-    last, after_close = reported[-1] if reported else (None, None)
-    last_date = last.date() if last is not None else None
-    for item in calendar.get("Earnings Date") or []:
-        announced = _date(item)
-        if announced is not None and announced >= observed.date() and announced != last_date:
-            upcoming.add(announced)
-    return min(upcoming, default=None), last_date, after_close
-
-
 def _scheduled_close(day: date) -> datetime | None:
     return session_close(day) if len(sessions(day, day)) else None
-
-
-def _last_closed_session(now: pd.Timestamp) -> date:
-    calendar = sessions(now.date() - timedelta(days=10), now.date())
-    last_day = calendar[-1].date()
-    return last_day if session_close(last_day) <= now else calendar[-2].date()
 
 
 def _history_months(rules: dict) -> int:
@@ -569,7 +532,7 @@ class PlusSources:
                 break
             lookup -= timedelta(days=1)
 
-        if as_of == now.date() and cutoff == session_close(_last_closed_session(now)):
+        if as_of == now.date() and cutoff == session_close(last_closed_session(now)):
             current = self._cached_snapshot(symbol, as_of, now)
             try:
                 latest, valid = self._capture_snapshot(ticker, symbol, now, current)
@@ -628,7 +591,7 @@ class PlusSources:
             estimates = fetch("Yahoo estimates", quote.get_earnings_estimate)
             calendar = fetch("Yahoo calendar", lambda: quote.calendar) or {}
             events = fetch("Yahoo earnings dates", lambda: quote.get_earnings_dates(limit=8))
-            next_report, last, timing = _earnings_dates(
+            next_report, last, timing = earnings_dates(
                 events if events is not None else pd.DataFrame(), calendar, _now()
             )
 

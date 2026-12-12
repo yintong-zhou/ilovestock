@@ -1,20 +1,30 @@
 """Fundamental criteria with the method thresholds. Missing data -> N/D, never PASS."""
 
-from datetime import timedelta
+from datetime import date, timedelta
 
 import pandas as pd
 
 from ilovestock.config import Config
 from ilovestock.models import CriterionResult, Fundamentals, Status
 
-LAG = {"qoq": 1, "yoy": 4}  # quarters back: previous quarter vs same quarter last year
+PERIOD_DAYS = {"qoq": (75, 110), "yoy": (350, 380)}  # includes retail 52/53-week fiscal calendars
 
 
-def growth_pct(series: list[float | None], basis: str) -> tuple[float | None, str]:
+def comparison_quarter(ends: list[date], basis: str) -> int | None:
+    if not ends:
+        return None
+    minimum, maximum = PERIOD_DAYS[basis]
+    matches = [i for i, end in enumerate(ends[1:], 1) if minimum <= (ends[0] - end).days <= maximum]
+    return matches[0] if len(matches) == 1 else None
+
+
+def growth_pct(
+    series: list[float | None], ends: list[date], basis: str
+) -> tuple[float | None, str]:
     """(growth %, note). Base <= 0 makes growth undefined -> None."""
-    lag = LAG[basis]
-    if len(series) <= lag or series[0] is None or series[lag] is None:
-        return None, f"needs {lag + 1} quarters"
+    lag = comparison_quarter(ends, basis)
+    if lag is None or len(series) <= lag or series[0] is None or series[lag] is None:
+        return None, "comparable fiscal quarter not available"
     cur, base = series[0], series[lag]
     if base <= 0:
         return None, f"base {base:g} <= 0: growth undefined"
@@ -63,7 +73,7 @@ def _growth(f: Fundamentals, field: str, cfg: Config) -> tuple[float | None, str
     finviz_value = getattr(f, f"{field}_growth_yoy_pct")
     if cfg.growth_basis == "yoy" and finviz_value is not None:
         return finviz_value, "source: Finviz"
-    value, why = growth_pct(getattr(f, field), cfg.growth_basis)
+    value, why = growth_pct(getattr(f, field), f.quarter_ends, cfg.growth_basis)
     return value, "source: Yahoo" if value is not None else why
 
 
