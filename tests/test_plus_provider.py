@@ -499,5 +499,7 @@ def test_year_over_year_reads_the_recorded_yahoo_statement():
         "shares_latest": 23157811.0,
         "shares_year_ago": 21515092.0,
     }
+    # Yahoo can drop the Total Revenue row: Operating Revenue stands in for both quarters.
+    assert _year_over_year(statement.drop(index="Total Revenue"))[0] == values
     # Without the year-ago quarter only the latest quarter end is known.
     assert _year_over_year(statement.iloc[:, :4]) == ({}, date(2026, 6, 30), None)

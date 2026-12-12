@@ -115,6 +115,12 @@ export interface PlusResult {
   error: string | null
 }
 
+export interface DataGap {
+  rule: string
+  missing: number
+  checked: number
+}
+
 export interface PlusRun {
   as_of: string
   fundamentals_source?: 'yahoo' | 'sec'
@@ -127,6 +133,7 @@ export interface PlusRun {
   coverage_errors: string[]
   sample: Record<string, string>
   sample_prefilter?: boolean | null // screens only
+  data_gaps?: DataGap[] // rules missing for most stocks: a source outage
   results: PlusResult[]
   shortlist: string[]
 }

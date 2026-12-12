@@ -226,7 +226,7 @@ def _year_over_year(statement) -> tuple[dict[str, float], date | None, date | No
         return {}, ends[0].date() if ends else None, None
     values = {}
     for key, names in (
-        ("revenue", ("Total Revenue",)),
+        ("revenue", ("Total Revenue", "Operating Revenue")),  # Yahoo omits Total at times
         ("eps", ("Diluted EPS", "Basic EPS")),
         ("shares", ("Diluted Average Shares", "Basic Average Shares")),
     ):

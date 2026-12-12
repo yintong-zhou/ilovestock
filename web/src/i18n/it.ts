@@ -490,6 +490,7 @@ export const it: typeof en = {
     prefilterOn: 'Prefiltro Finviz attivo.',
     prefilterOff: 'Senza prefiltro Finviz.',
     gaps: 'Lacune nella copertura dei dati ({{n}})',
+    dataGap: '{{rule}}: dati mancanti per {{missing}} titoli su {{checked}}. Probabile problema della fonte {{source}}: i risultati sono incompleti.',
     emptyShortlist: 'La shortlist è vuota per questa esecuzione.',
     emptyRun: 'Nessun ticker è stato valutato.',
     others: 'Altri titoli valutati ({{n}})',

@@ -489,6 +489,7 @@ export const en = {
     prefilterOn: 'Finviz prefilter on.',
     prefilterOff: 'No Finviz prefilter.',
     gaps: 'Data coverage gaps ({{n}})',
+    dataGap: '{{rule}}: data missing for {{missing}} of {{checked}} stocks. Likely a {{source}} outage: results are incomplete.',
     emptyShortlist: 'The shortlist is empty for this run.',
     emptyRun: 'No tickers were evaluated.',
     others: 'Other evaluated stocks ({{n}})',

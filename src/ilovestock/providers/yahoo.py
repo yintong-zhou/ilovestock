@@ -147,7 +147,7 @@ class YahooProvider:
             pd.Timestamp(market_calendar.market_now()),
         )
         return Fundamentals(
-            sales=_row(stmt, "Total Revenue"),
+            sales=_row(stmt, "Total Revenue", "Operating Revenue"),  # Yahoo omits Total at times
             eps=_row(stmt, "Diluted EPS", "Basic EPS"),
             operating_income=_row(stmt, "Operating Income"),
             roe_pct=None if roe is None else roe * 100,

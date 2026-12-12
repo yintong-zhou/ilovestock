@@ -522,6 +522,27 @@ def test_yahoo_mode_scores_the_latest_session_with_a_fresh_snapshot(
     assert row.signal.kind == "BREAKOUT"
 
 
+def test_rule_missing_for_most_stocks_is_reported_as_a_data_gap():
+    # 2026-12-12: Yahoo dropped the share rows, KO-03 was missing for all 132 stocks and the
+    # screen came back empty with no warning.
+    from ilovestock.plus import MIN_GAP_STOCKS, DataGap, PlusResult, data_gaps
+    from ilovestock.plus_score import Check, CriterionStatus
+
+    ok = Check("KO-01", CriterionStatus.PASS, "")
+    gone = Check("KO-03_MISSING_DATA", CriterionStatus.MISSING, "")
+    kept = Check("KO-03", CriterionStatus.PASS, "")
+
+    def rows(missing, total):
+        return [
+            PlusResult(f"T{i}", knockouts=[ok, gone if i < missing else kept]) for i in range(total)
+        ]
+
+    assert data_gaps(rows(132, 132)) == [DataGap("KO-03", 132, 132)]
+    assert data_gaps(rows(66, 132)) == []  # half is a mix of stocks, not an outage
+    assert data_gaps(rows(MIN_GAP_STOCKS - 1, MIN_GAP_STOCKS - 1)) == []
+    assert data_gaps([PlusResult("ERR", error="down")] * 10) == []
+
+
 @pytest.mark.parametrize("min_peers, expected", [(2, "MISSING_DATA"), (3, "PASS")])
 def test_unclassified_stock_uses_market_rank_only_if_sector_cannot_change_peers(
     tmp_path, min_peers, expected

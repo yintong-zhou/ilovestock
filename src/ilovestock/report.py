@@ -44,6 +44,11 @@ def print_plus(run: PlusRun, console: Console, *, detail: bool = False, scan: bo
                 for name, above in run.indexes_above_sma.items()
             )
         )
+    for gap in run.data_gaps:
+        console.print(
+            f"[red]{gap.rule}: data missing for {gap.missing} of {gap.checked} stocks. "
+            f"Likely a {source} outage: results are incomplete.[/red]"
+        )
     if run.coverage_errors:
         console.print(f"Coverage gaps: {escape(', '.join(run.coverage_errors))}")
     table = Table()

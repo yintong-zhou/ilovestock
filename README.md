@@ -149,7 +149,10 @@ within the Finviz sales and EPS growth, ROI, PEG and price thresholds; valuation
 compare these stocks only. In the web app, Screener shows **Stocks per cap band** (1 to 100) and
 the prefilter checkbox for iGrowth+: they start from `strategies.toml` and apply to that run.
 The scorecard lists
-unavailable fields and the reasons that block an entry. Each result shows the
+unavailable fields and the reasons that block an entry. If a rule's data is missing for more
+than half of the stocks checked (at least 5), the result shows a warning: that points to an
+outage of the data source, not to gaps of single stocks. If Yahoo omits Total Revenue, revenue
+comes from Operating Revenue for both quarters. Each result shows the
 quote observation timestamp used. SEC EDGAR uses eight consecutive available quarters by default.
 Historical evaluations and entry signals use quotes observed by the signal session's close.
 If that quote is missing for the latest closed session, live Analysis can use a newer snapshot

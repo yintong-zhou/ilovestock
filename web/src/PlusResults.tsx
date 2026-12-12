@@ -402,6 +402,9 @@ export function PlusResults({
           </ul>
         </details>
       )}
+      {(run.data_gaps ?? []).map((gap) => (
+        <Message key={gap.rule} kind="error">{t('plus.dataGap', { ...gap, source })}</Message>
+      ))}
       {run.coverage_errors.length > 0 && (
         <details className="mb-4 text-sm text-nd">
           <summary className="cursor-pointer rounded-sm py-2">{t('plus.gaps', { n: run.coverage_errors.length })}</summary>
