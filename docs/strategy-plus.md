@@ -277,6 +277,12 @@ Mappatura Finviz utile: `EPS Q/Q` → `eps_growth_yoy`, `Sales Q/Q` → `revenue
 
 Uno split dopo il trimestre di un anno prima rende EPS e diluizione `MISSING_DATA`: Yahoo potrebbe non averli rettificati. G-03, Q-02…Q-04, V-03, V-04 e U-05 non si valutano, quindi `maximum` scende a 68 nello Screener e a 54 in Analysis. Il quote osservato dopo la chiusura vale per l'ultima seduta.
 
+**Fonte automatica (Yahoo, poi SEC EDGAR).** Lo score resta quello della fonte Yahoo. Se Yahoo non dà la coppia di trimestri per ricavi, EPS o azioni diluite, il valore anno su anno viene dai depositi EDGAR Companyfacts: G-01, G-02, Q-06 e KO-03. Valgono solo i depositi disponibili prima della seduta, con EPS e azioni allineati agli split come nella fonte SEC. I criteri di crescita confrontano sempre la stessa coppia di trimestri (tolleranza 7 giorni sulla data di chiusura):
+
+- stesso ultimo trimestre: EDGAR completa solo i valori che mancano su Yahoo;
+- trimestre EDGAR più recente, o nessun trimestre su Yahoo: i valori di Yahoo sono vecchi, quindi ricavi, EPS e azioni vengono tutti da EDGAR, e la reazione agli utili si lega al trimestre EDGAR;
+- trimestre Yahoo più recente (risultati annunciati, deposito non ancora disponibile): non si completa nulla e il criterio resta `MISSING_DATA`. Ogni risultato elenca i criteri valutati su dati SEC EDGAR. Un errore di EDGAR lascia il dato `MISSING_DATA` senza escludere il titolo.
+
 Con un contatto SEC configurato, KO-03 cerca in EDGAR Companyfacts le azioni diluite medie ponderate quando Yahoo non può calcolare la diluizione. Se serve, cerca anche nell'allegato ai risultati di un 8-K, quando periodi, valori e unità sono riconoscibili. Il confronto richiede due trimestri dello stesso deposito, disponibile prima della seduta, con una base azionaria univoca. Se è disponibile solo il dato recente o se l'arrotondamento può cambiare l'esito, il dettaglio mostra il valore e il deposito e KO-03 resta `MISSING_DATA`.
 
 ---

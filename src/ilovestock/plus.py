@@ -102,6 +102,8 @@ class PlusResult:
     snapshot_observed_at: datetime | None = None
     sec_dilution: DilutedShares | None = None
     verdict: Verdict | None = None
+    sec_rules: list[str] = field(default_factory=list)  # auto: rules scored on SEC EDGAR values
+    sec_quarter: date | None = None  # the latest quarter of those values
 
 
 @dataclass(frozen=True)
@@ -202,6 +204,60 @@ def _reported_dilution(evidence: DilutedShares, limit: float) -> float | None:
     return difference / prior
 
 
+# Yahoo's year-over-year values that auto mode takes from SEC EDGAR, and the rules they score.
+_SEC_FILLS = {
+    "sales_growth_latest": ("sales_growth", "G-01"),
+    "eps_growth_latest": ("eps_growth", "G-02"),
+    "dilution_yoy": ("dilution_yoy", "Q-06"),
+}
+
+
+def _fill_from_sec(
+    source, ticker, session, raw, price, cfg, metrics, quarter_end
+) -> tuple[list[str], date | None, date | None]:
+    """Auto mode: Yahoo's missing year-over-year values from SEC EDGAR filings.
+
+    Only filings available before the session count, as in SEC mode. Every growth rule must
+    compare the same pair of quarters:
+    - same latest quarter: EDGAR fills only the values Yahoo lacks;
+    - a later EDGAR quarter (or none on Yahoo): Yahoo's are older, so all three come from EDGAR;
+    - a later Yahoo quarter (results out, filing not yet available): nothing is filled.
+
+    Returns the rules filled, their EDGAR quarter and the quarter behind the score.
+    """
+    if all(metrics[key] is not None for key in _SEC_FILLS):
+        return [], None, quarter_end
+    try:
+        filed = source.quarters(ticker, session)
+    except (DataError, OSError):
+        logger.warning(
+            "iGrowth+ SEC EDGAR fallback unavailable", exc_info=True, extra={"ticker": ticker}
+        )
+        return [], None, quarter_end
+    quarters = consecutive_quarters([q for q in filed if q.available_date < session])
+    if not quarters:
+        return [], None, quarter_end
+    latest = quarters[0].period_end
+    # Yahoo may date a 52/53-week quarter at the month end: within a week is the same quarter.
+    gap = None if quarter_end is None else (latest - quarter_end).days
+    if gap is not None and gap < -7:
+        return [], None, quarter_end
+    newer = gap is None or gap > 7
+    splits = raw.get("Stock Splits", pd.Series(dtype=float))
+    sec = fundamental_metrics([split_aligned(q, splits) for q in quarters], price, cfg)
+    values = {
+        key: sec[name][0] if isinstance(sec[name], list) else sec[name]
+        for key, (name, _) in _SEC_FILLS.items()
+    }
+    if not newer:
+        values = {key: value for key, value in values.items() if metrics[key] is None}
+    rules = [rule for key, (_, rule) in _SEC_FILLS.items() if values.get(key) is not None]
+    if not rules:
+        return [], None, quarter_end
+    metrics.update(values)  # a later quarter also replaces Yahoo's older values
+    return rules, latest, latest if newer else quarter_end
+
+
 def _snapshot_metrics(snapshot, m, cfg, *, yahoo: bool):
     s = cfg["scoring"]
     own, trans = snapshot.institutional_ownership, snapshot.institutional_change
@@ -264,6 +320,7 @@ def _stock(
     cfg: dict,
     *,
     allow_late_quote: bool = False,
+    fill_from_sec: bool = False,
 ) -> _Stock:
     stamp = pd.Timestamp(session)
     raw = source.history(ticker).loc[:stamp]
@@ -339,6 +396,10 @@ def _stock(
         metrics = yahoo_metrics(snapshot.yahoo_financials, cfg, split_free=split_free)
         history_check = Check("U-05", NA, "Quarter history is required only with SEC EDGAR")
         period_end = snapshot.quarter_end
+        if fill_from_sec:
+            row.sec_rules, row.sec_quarter, period_end = _fill_from_sec(
+                source, ticker, session, raw, price, cfg, metrics, period_end
+            )
     else:
         # Companyfacts records only a filing date. Same-day disclosures may be after the close.
         quarters = consecutive_quarters(
@@ -549,7 +610,10 @@ def run_plus(
     tickers: list[str] | None = None,
     max_results: int = 20,
     progress: Progress | None = None,
+    fill_from_sec: bool = False,
 ) -> PlusRun:
+    """`fill_from_sec` (auto mode): with Yahoo, missing quarterly values come from SEC EDGAR."""
+    fill_from_sec = fill_from_sec and not source.use_sec
     observed = (now or market_now()).astimezone(NY)
     last_day = observed.date()
     if observed < session_close(last_day):
@@ -618,6 +682,7 @@ def run_plus(
                 cutoff,
                 cfg,
                 allow_late_quote=latest_live,
+                fill_from_sec=fill_from_sec,
             )
             stock_data[ticker] = stock
             rows[ticker] = stock.row
@@ -631,7 +696,7 @@ def run_plus(
 
     peers = [stock for stock in stock_data.values() if stock.eligible]
     eligible = [stock for stock in peers if not _has_failed(stock.row.knockouts)]
-    source_name = "sec" if source.use_sec else "yahoo"
+    source_name = "sec" if source.use_sec else "auto" if fill_from_sec else "yahoo"
     if benchmark is None:
         if progress:
             progress("Ranking fundamental results", len(requested), len(requested))

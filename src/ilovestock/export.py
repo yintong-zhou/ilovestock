@@ -194,6 +194,8 @@ def plus_sources(run: PlusRun, *, finviz_import: bool = False) -> list[str]:
         sources.extend(["SEC EDGAR: quarterly fundamentals", "Finviz: ownership data"])
     else:
         sources[0] += ", quarterly fundamentals and ownership data"
+        if any(row.sec_rules for row in run.results):
+            sources.append("SEC EDGAR: quarterly values missing or older on Yahoo")
         if any(row.sec_dilution is not None for row in run.results):
             sources.append("SEC EDGAR: share dilution fallback")
     if finviz_import:

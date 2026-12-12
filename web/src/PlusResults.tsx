@@ -162,6 +162,11 @@ function ResultDetail({ result, screening, onApiError }: {
         )}
       </div>
       {result.error && <Message kind="error">{result.error}</Message>}
+      {result.sec_rules?.length ? (
+        <p className="text-sm text-muted">
+          {t('plus.secFilled', { rules: result.sec_rules.join(', '), date: result.sec_quarter })}
+        </p>
+      ) : null}
       {dilution && (
         <p className="text-sm text-muted">
           {t('plus.koFound', { approx: approximate, shares: metric(dilution.shares), date: dilution.period_end })}{' '}
@@ -352,7 +357,8 @@ export function PlusResults({
   const selected = new Set(run.shortlist)
   const results = screening ? shortlist : run.results
   const other = screening ? run.results.filter(({ ticker }) => !selected.has(ticker)) : []
-  const source = run.fundamentals_source === 'yahoo' ? 'Yahoo Finance' : 'SEC EDGAR'
+  const source = run.fundamentals_source === 'yahoo' ? 'Yahoo Finance'
+    : run.fundamentals_source === 'auto' ? 'Yahoo Finance + SEC EDGAR' : 'SEC EDGAR'
   const indexes = Object.entries(run.indexes_above_sma ?? {})
   const sample = Object.entries(run.sample)
   return (

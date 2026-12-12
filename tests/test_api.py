@@ -195,8 +195,10 @@ def test_edgar_contact_from_settings_is_used_by_igrowth_plus(
 
     agents = []
 
-    def offline_run(source, *_args, **_kwargs):
-        agents.append((source.use_sec, source.edgar.user_agent if source.edgar else None))
+    def offline_run(source, *_args, fill_from_sec=False, **_kwargs):
+        agents.append(
+            (source.use_sec, source.edgar.user_agent if source.edgar else None, fill_from_sec)
+        )
         return PlusRun(date(2026, 12, 2), "test", "UNKNOWN", None, 0, 0, [], {}, [], [])
 
     monkeypatch.setattr("ilovestock.api.app.run_plus", offline_run)
@@ -206,19 +208,25 @@ def test_edgar_contact_from_settings_is_used_by_igrowth_plus(
     assert cfgmod.load(tmp_path / "config.toml").sec_contact_email == "contact@example.org"
     assert client.get("/api/strategies").json()["edgar_configured"] is True
     assert client.post(f"/api/{route}", json=run_request).status_code == 200
-    client.put("/api/config", json={"plus_use_sec": True}).raise_for_status()
+    client.put("/api/config", json={"plus_source": "auto"}).raise_for_status()
+    assert client.get("/api/strategies").json()["plus_source"] == "auto"
+    assert client.post(f"/api/{route}", json=run_request).status_code == 200
+    client.put("/api/config", json={"plus_source": "sec"}).raise_for_status()
     run = client.post(f"/api/{route}", json=run_request)
     assert run.status_code == 200, run.text
     assert run.json()["profile"] == "improved"
     assert agents == [
-        (False, None),
-        (False, "iLoveStock contact@example.org"),
-        (True, "iLoveStock contact@example.org"),
+        (False, None, False),
+        (False, "iLoveStock contact@example.org", False),
+        (False, "iLoveStock contact@example.org", True),
+        (True, "iLoveStock contact@example.org", False),
     ]
     client.put("/api/config", json={"sec_contact_email": ""}).raise_for_status()
     assert client.get("/api/strategies").json()["edgar_configured"] is False
-    missing = client.post(f"/api/{route}", json=run_request)
-    assert missing.status_code == 422 and "Settings" in missing.json()["detail"]
+    for mode in ("sec", "auto"):
+        client.put("/api/config", json={"plus_source": mode}).raise_for_status()
+        missing = client.post(f"/api/{route}", json=run_request)
+        assert missing.status_code == 422 and "Settings" in missing.json()["detail"]
 
 
 @pytest.mark.parametrize(
@@ -228,6 +236,7 @@ def test_edgar_contact_from_settings_is_used_by_igrowth_plus(
         ("yahoo", True, False, ["Yahoo Finance", "Finviz"]),
         ("yahoo", False, True, ["Yahoo Finance", "SEC EDGAR"]),
         ("sec", False, False, ["Yahoo Finance", "SEC EDGAR", "Finviz"]),
+        ("auto", False, True, ["Yahoo Finance", "SEC EDGAR"]),
     ],
 )
 def test_igrowth_plus_analysis_names_its_sources(
@@ -236,7 +245,9 @@ def test_igrowth_plus_analysis_names_its_sources(
     unlocked(client)
     as_of = date(2026, 12, 2)
     row = PlusResult("HZO")
-    if fallback:
+    if fallback and mode == "auto":
+        row.sec_rules = ["G-02"]
+    elif fallback:
         row.sec_dilution = DilutedShares(as_of, 100, "https://www.sec.gov/")
     run = PlusRun(as_of, "test", None, None, 1, None, [], {}, [row], [], fundamentals_source=mode)
     monkeypatch.setattr("ilovestock.api.app.run_plus", lambda *a, **k: run)
@@ -246,7 +257,10 @@ def test_igrowth_plus_analysis_names_its_sources(
         body["finviz_url"] = "https://finviz.com/screener.ashx"
     response = client.post("/api/analyze", json=body)
     response.raise_for_status()
-    assert [source.split(":")[0] for source in response.json()["sources"]] == expected
+    sources = response.json()["sources"]
+    assert [source.split(":")[0] for source in sources] == expected
+    if mode == "auto":
+        assert sources[1] == "SEC EDGAR: quarterly values missing or older on Yahoo"
     assert bool(response.json()["finviz_warning"]) == ("Finviz" in expected)
 
 

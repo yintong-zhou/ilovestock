@@ -84,21 +84,31 @@ def _improved(
     path: Path,
     progress: ProgressFn,
     *,
-    use_sec: bool = False,
+    plus_source: str = "yahoo",
     tickers: list[str] | None = None,
     max_results: int = screener.DEFAULT_RESULTS,
 ) -> PlusRun:
     from ilovestock.providers.plus import PlusSources
 
-    if use_sec and not sec_user_agent:
+    if plus_source != "yahoo" and not sec_user_agent:
         raise cfgmod.ConfigError(
             "To use SEC EDGAR with iGrowth+, add your contact email in Settings "
             f'or set sec_user_agent in {path} to "iLoveStock YOUR_EMAIL".'
         )
     source = PlusSources(
-        sec_user_agent, DEFAULT_CACHE_DIR / "3q-plus", rules=parameters, use_sec=use_sec
+        sec_user_agent,
+        DEFAULT_CACHE_DIR / "3q-plus",
+        rules=parameters,
+        use_sec=plus_source == "sec",
     )
-    return run_plus(source, parameters, progress=progress, tickers=tickers, max_results=max_results)
+    return run_plus(
+        source,
+        parameters,
+        progress=progress,
+        tickers=tickers,
+        max_results=max_results,
+        fill_from_sec=plus_source == "auto",
+    )
 
 
 def _archive(strategy_path: Path, profile: Profile, **payload) -> None:
@@ -204,7 +214,7 @@ def analyze(
         _fail(f"{len(all_tickers)} tickers: max {max_tickers} (raise it with --max-tickers)")
 
     console.print(LABELS[selected])
-    if selected != Profile.IMPROVED or base_config.plus_use_sec or finviz_url:
+    if selected != Profile.IMPROVED or base_config.plus_source == "sec" or finviz_url:
         console.print(f"[dim]{finviz.WARNING}[/]")
     if selected == Profile.IMPROVED:
         try:
@@ -214,7 +224,7 @@ def analyze(
                     parameters,
                     strategy_path,
                     progress,
-                    use_sec=base_config.plus_use_sec,
+                    plus_source=base_config.plus_source,
                     tickers=all_tickers,
                 )
         except (cfgmod.ConfigError, ValueError) as e:
@@ -301,7 +311,7 @@ def screen(
                     parameters,
                     strategy_path,
                     progress,
-                    use_sec=base_config.plus_use_sec,
+                    plus_source=base_config.plus_source,
                     max_results=max_results,
                 )
         except (cfgmod.ConfigError, ValueError) as e:

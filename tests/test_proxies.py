@@ -38,6 +38,22 @@ def test_invalid_proxy_message_hides_password(tmp_path):
     assert "s3cret" not in str(e.value)
 
 
+@pytest.mark.parametrize(("legacy", "source"), [("true", "sec"), ("false", "yahoo")])
+def test_legacy_plus_use_sec_still_loads(tmp_path, legacy, source):
+    path = tmp_path / "c.toml"
+    path.write_text(f"[network]\nplus_use_sec = {legacy}\n", encoding="utf-8")
+    cfg = config.load(path)
+    assert cfg.plus_source == source
+    config.save(cfg, path)
+    assert "plus_use_sec" not in path.read_text(encoding="utf-8")
+    assert config.load(path).plus_source == source
+
+
+def test_unknown_plus_source_rejected(tmp_path):
+    with pytest.raises(config.ConfigError, match="plus_source"):
+        config.load(tmp_path / "c.toml", {"plus_source": "morningstar"})
+
+
 def test_proxies_toml_round_trip(tmp_path):
     urls = ('http://u:p"a\\ss@h:8080', "https://x.example:3128")
     path = tmp_path / "c.toml"

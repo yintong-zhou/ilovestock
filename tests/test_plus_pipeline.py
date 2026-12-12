@@ -633,6 +633,78 @@ def test_yahoo_mode_checks_eps_growth_and_dilution(tmp_path):
     assert (row.knockouts[-1].code, row.knockouts[-1].status) == ("KO-03", "PASS")
 
 
+class YahooOutage(YahooSources):
+    """Yahoo's quarterly statement without EPS and share rows, as on 2026-12-12."""
+
+    financials = {
+        k: v for k, v in YahooSources.financials.items() if not k.startswith(("eps_", "shares_"))
+    }
+    quarter_end = date(2026, 3, 31)
+
+    def snapshot(self, ticker, as_of, **options):
+        meta = super().snapshot(ticker, as_of, **options)
+        if self.quarter_end is None:  # no statement at all
+            meta.quarter_end = meta.year_ago_quarter_end = None
+            meta.yahoo_financials = {
+                k: v for k, v in meta.yahoo_financials.items() if not k.startswith("revenue_")
+            }
+        else:
+            year_ago = self.quarter_end.replace(year=self.quarter_end.year - 1)
+            meta.quarter_end, meta.year_ago_quarter_end = self.quarter_end, year_ago
+        return meta
+
+    def quarters(self, ticker, cutoff):
+        return FixtureSources.quarters(self, ticker, cutoff)
+
+
+@pytest.mark.parametrize(
+    ("quarter_end", "filled"),
+    [
+        (date(2026, 3, 31), ["G-02", "Q-06"]),  # same quarter: only what Yahoo lacks
+        (date(2025, 12, 31), ["G-01", "G-02", "Q-06"]),  # Yahoo a quarter behind EDGAR
+        (None, ["G-01", "G-02", "Q-06"]),
+    ],
+)
+def test_auto_mode_fills_missing_yahoo_values_from_sec(tmp_path, quarter_end, filled):
+    from ilovestock.plus import run_plus
+
+    class Outage(YahooOutage):
+        pass
+
+    Outage.quarter_end = quarter_end
+    cfg = load_strategies(tmp_path / "strategies.toml").improved
+    run = run_plus(Outage(), cfg, NOW, tickers=["AAA"], fill_from_sec=True)
+    row = run.results[0]
+    rules = {rule.id: rule for rule in row.scorecard.criteria}
+    assert run.fundamentals_source == "auto"
+    assert (row.sec_rules, row.sec_quarter) == (filled, date(2026, 3, 31))
+    # EDGAR fixture: EPS 2.0 against 1.2, revenue 185M against 133M; Yahoo revenue 130M/100M
+    assert rules["G-02"].values == {"eps_growth_latest": pytest.approx(2 / 1.2 - 1)}
+    sales = 0.3 if quarter_end == date(2026, 3, 31) else 185 / 133 - 1
+    assert rules["G-01"].values == {"sales_growth_latest": pytest.approx(sales)}
+    assert {rules[r].status for r in ("G-01", "G-02", "Q-06")} == {"PASS"}
+    assert (row.knockouts[-1].code, row.knockouts[-1].status) == ("KO-03", "PASS")
+
+
+@pytest.mark.parametrize("problem", ["filed_on_session", "edgar_down"])
+def test_auto_mode_fills_nothing_without_a_usable_sec_quarter(tmp_path, problem):
+    from ilovestock.plus import run_plus
+    from ilovestock.providers.base import DataError
+
+    class Unusable(YahooOutage):
+        def quarters(self, ticker, cutoff):
+            if problem == "edgar_down":
+                raise DataError("SEC EDGAR request failed")
+            latest, *older = super().quarters(ticker, cutoff)
+            # Filed on the session itself: the latest quarter EDGAR may use is Yahoo's previous one.
+            return [replace(latest, available_date=cutoff), *older]
+
+    cfg = load_strategies(tmp_path / "strategies.toml").improved
+    row = run_plus(Unusable(), cfg, NOW, tickers=["AAA"], fill_from_sec=True).results[0]
+    assert row.error is None and row.sec_rules == []
+    assert row.knockouts[-1].code == "KO-03_MISSING_DATA"
+
+
 @pytest.mark.parametrize(
     ("latest", "prior", "precision", "status"),
     [

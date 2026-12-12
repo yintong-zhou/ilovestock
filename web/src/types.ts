@@ -15,7 +15,7 @@ export interface Strategies {
   default_profile: Profile
   profiles: Record<Profile, string>
   edgar_configured: boolean
-  plus_use_sec: boolean
+  plus_source: PlusSource
   default_methods?: RunMethods | null
   plus_sample?: PlusSample | null // iGrowth+ sample in strategies.toml
 }
@@ -85,6 +85,8 @@ export interface PriceBar {
   close: number
 }
 
+export type PlusSource = 'yahoo' | 'auto' | 'sec'
+
 export interface PlusResult {
   ticker: string
   price: number | null
@@ -100,6 +102,8 @@ export interface PlusResult {
     year_ago_shares: number | null
     share_precision?: number
   } | null
+  sec_rules?: string[] // auto mode: rules scored on SEC EDGAR values
+  sec_quarter?: string | null
   universe: Check[]
   knockouts: Check[]
   scorecard: Scorecard | null
@@ -123,7 +127,7 @@ export interface DataGap {
 
 export interface PlusRun {
   as_of: string
-  fundamentals_source?: 'yahoo' | 'sec'
+  fundamentals_source?: PlusSource
   indexes_above_sma?: Record<string, boolean | null>
   weights_version: string
   regime: string | null
@@ -322,5 +326,5 @@ export interface AppConfig extends RunMethods {
   max_candidates_large: number
   proxies: string[]
   sec_contact_email: string
-  plus_use_sec: boolean
+  plus_source: PlusSource
 }
