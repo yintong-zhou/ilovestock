@@ -17,6 +17,12 @@ export interface Strategies {
   edgar_configured: boolean
   plus_use_sec: boolean
   default_methods?: RunMethods | null
+  plus_sample?: PlusSample | null // iGrowth+ sample in strategies.toml
+}
+
+export interface PlusSample {
+  sample_prefilter: boolean
+  sample_per_band: number
 }
 
 type MetricValue = number | string | boolean | null
@@ -109,6 +115,12 @@ export interface PlusResult {
   error: string | null
 }
 
+export interface DataGap {
+  rule: string
+  missing: number
+  checked: number
+}
+
 export interface PlusRun {
   as_of: string
   fundamentals_source?: 'yahoo' | 'sec'
@@ -120,6 +132,8 @@ export interface PlusRun {
   liquid_count: number | null
   coverage_errors: string[]
   sample: Record<string, string>
+  sample_prefilter?: boolean | null // screens only
+  data_gaps?: DataGap[] // rules missing for most stocks: a source outage
   results: PlusResult[]
   shortlist: string[]
 }

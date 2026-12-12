@@ -185,7 +185,7 @@ export const terms: Record<string, string> = {
   'Criteria evaluated': 'Punti dei criteri effettivamente valutati, su 100. Lo Screener non valuta momentum né tempismo, quindi il totale è più basso.',
   'Reference entry (USD)': 'Chiusura del giorno del segnale, usata per dimensionare la posizione. L’esecuzione reale è alla prossima apertura.',
   'Max entry at open (USD)': 'Prezzo di apertura più alto che rispetta ancora il limite di inseguimento. Sopra, l’acquisto viene saltato.',
-  'Sample composition': 'Titoli valutati in questa esecuzione, per fascia di capitalizzazione. Con sample_prefilter attivo in strategies.toml, solo i titoli che passano i filtri Finviz su crescita, ROI, PEG e prezzo. I ranking di valutazione usano solo questi titoli.',
+  'Sample composition': 'Titoli valutati in questa esecuzione, per fascia di capitalizzazione. Con il prefiltro Finviz attivo (Screener, o sample_prefilter in strategies.toml), solo i titoli che passano i filtri Finviz su crescita, ROI, PEG e prezzo. I ranking di valutazione usano solo questi titoli.',
   Evaluation: 'L’ultimo risultato della strategia. iGrowth Picking: le regole fondamentali. iGrowth+: fascia e punteggio della scorecard.',
   Technical: 'Il lato tecnico dell’ultima analisi. iGrowth Picking: le regole tecniche. iGrowth+: fase e punteggio del tempismo, poi il segnale o il motivo per cui manca.',
   Fundamental: 'Le regole fondamentali di iGrowth Picking: crescita, ROE, quota istituzionale, dividendi, capitalizzazione e finestra dei conti.',

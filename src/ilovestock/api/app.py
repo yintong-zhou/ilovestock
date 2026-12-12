@@ -116,6 +116,9 @@ class AnalyzeOut(BaseModel):
 class ScreenIn(RunOptions):
     max: int = Field(screener.DEFAULT_RESULTS, ge=1, le=screener.MAX_RESULTS)
     include_large: bool = False
+    # iGrowth+ sample for this run; None keeps strategies.toml
+    sample_prefilter: bool | None = None
+    sample_per_band: int | None = Field(None, ge=1, le=100)
 
 
 class ProgressOut(BaseModel):
@@ -424,12 +427,18 @@ def create_app(
             if cfg
             else None
         )
+        try:
+            universe = settings.improved["universe"]
+            plus_sample = {k: universe[k] for k in ("sample_prefilter", "sample_per_band")}
+        except cfgmod.ConfigError:
+            plus_sample = None  # an iGrowth+ run reports the invalid setting
         return {
             "default_profile": default_profile,
             "profiles": LABELS,
             "edgar_configured": plus_provider is not None or bool(settings.sec_user_agent),
             "plus_use_sec": cfg.plus_use_sec if cfg else False,
             "default_methods": default_methods,
+            "plus_sample": plus_sample,
         }
 
     @app.post("/api/analyze", dependencies=[Depends(session)])
@@ -520,7 +529,12 @@ def create_app(
                     strategy_path, sec_contact_email=base_config.sec_contact_email
                 )
                 profile, overrides = body.resolve(settings)
-                parameters = settings.parameters(profile)
+                sample = body.model_dump(
+                    include={"sample_prefilter", "sample_per_band"}, exclude_none=True
+                )
+                if sample and profile != Profile.IMPROVED:
+                    raise cfgmod.ConfigError("Sample settings are available with iGrowth+")
+                parameters = settings.parameters(profile, {"universe": sample})
                 if body.include_large and profile != Profile.CURRENT:
                     raise cfgmod.ConfigError("Include large is available with iGrowth Picking")
                 improved = None

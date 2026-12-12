@@ -642,6 +642,37 @@ def test_screen_include_large(client, monkeypatch):
     assert client.post("/api/screen", json={}).json()["include_large"] is False
 
 
+def test_screen_sample_settings_override_strategies_for_one_run(client, tmp_path, monkeypatch):
+    unlocked(client)
+    (tmp_path / "strategies.toml").write_text(
+        "[improved.universe]\nsample_per_band = 40\n", encoding="utf-8"
+    )
+    assert client.get("/api/strategies").json()["plus_sample"] == {
+        "sample_prefilter": False,
+        "sample_per_band": 40,
+    }
+    seen = []
+
+    def offline_run(source, parameters, **_kwargs):
+        u = parameters["universe"]
+        seen.append((u["sample_prefilter"], u["sample_per_band"]))
+        return PlusRun(date(2026, 12, 2), "test", "UNKNOWN", None, 0, 0, [], {}, [], [])
+
+    monkeypatch.setattr("ilovestock.api.app.run_plus", offline_run)
+    run = {"profile": "improved", "sample_prefilter": True, "sample_per_band": 100}
+    assert client.post("/api/screen", json=run).status_code == 200
+    assert client.post("/api/screen", json={"profile": "improved"}).status_code == 200
+    assert seen == [(True, 100), (False, 40)]  # the run's choice, then the file again
+    assert client.post("/api/screen", json={**run, "sample_per_band": 101}).status_code == 422
+    current = client.post("/api/screen", json={"profile": "current", "sample_prefilter": True})
+    assert current.status_code == 422 and "iGrowth+" in current.json()["detail"]
+    (tmp_path / "strategies.toml").write_text(
+        '[improved.growth]\nmode = "sequential_strict"\n', encoding="utf-8"
+    )
+    assert client.post("/api/screen", json=run).status_code == 422  # Finviz has only YoY
+    assert seen == [(True, 100), (False, 40)]
+
+
 def test_screen_too_many_is_422(client, monkeypatch):
     unlocked(client)
 

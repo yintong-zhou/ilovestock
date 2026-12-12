@@ -119,6 +119,7 @@ def test_analysis_loads_only_requested_tickers_and_market_indexes(tmp_path):
     assert source.histories == ["^GSPC", "^DJI", "^IXIC", "AAA", "EURUSD=X"]
     assert source.snapshots == ["AAA"]
     assert analysis.sample == {} and analysis.universe_size == 1
+    assert (scan.sample_prefilter, analysis.sample_prefilter) == (False, None)
     assert analysis.indexes_above_sma == {
         "S&P 500": True,
         "Dow Jones": False,
@@ -519,6 +520,27 @@ def test_yahoo_mode_scores_the_latest_session_with_a_fresh_snapshot(
     assert (rules["G-01"], rules["G-02"], rules["Q-06"]) == ("PASS",) * 3
     assert row.scorecard.tier in ("PRIMARY", "SECONDARY")
     assert row.signal.kind == "BREAKOUT"
+
+
+def test_rule_missing_for_most_stocks_is_reported_as_a_data_gap():
+    # 2026-12-12: Yahoo dropped the share rows, KO-03 was missing for all 132 stocks and the
+    # screen came back empty with no warning.
+    from ilovestock.plus import MIN_GAP_STOCKS, DataGap, PlusResult, data_gaps
+    from ilovestock.plus_score import Check, CriterionStatus
+
+    ok = Check("KO-01", CriterionStatus.PASS, "")
+    gone = Check("KO-03_MISSING_DATA", CriterionStatus.MISSING, "")
+    kept = Check("KO-03", CriterionStatus.PASS, "")
+
+    def rows(missing, total):
+        return [
+            PlusResult(f"T{i}", knockouts=[ok, gone if i < missing else kept]) for i in range(total)
+        ]
+
+    assert data_gaps(rows(132, 132)) == [DataGap("KO-03", 132, 132)]
+    assert data_gaps(rows(66, 132)) == []  # half is a mix of stocks, not an outage
+    assert data_gaps(rows(MIN_GAP_STOCKS - 1, MIN_GAP_STOCKS - 1)) == []
+    assert data_gaps([PlusResult("ERR", error="down")] * 10) == []
 
 
 @pytest.mark.parametrize("min_peers, expected", [(2, "MISSING_DATA"), (3, "PASS")])

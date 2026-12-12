@@ -47,6 +47,14 @@ def test_yahoo_fundamentals(fake_yf):
     assert f.quarter_ends[:2] == [date(2026, 6, 30), date(2026, 3, 31)]
 
 
+def test_yahoo_sales_fall_back_to_operating_revenue(fake_yf, monkeypatch):
+    from conftest import FakeTicker
+
+    stmt = FakeTicker("HZO").quarterly_income_stmt.drop(index="Total Revenue")
+    monkeypatch.setattr(FakeTicker, "quarterly_income_stmt", stmt)
+    assert YahooProvider().fundamentals("HZO").sales[0] == 611258000.0
+
+
 def test_yahoo_missing_data(monkeypatch):
     class Empty:
         def __init__(self, _):

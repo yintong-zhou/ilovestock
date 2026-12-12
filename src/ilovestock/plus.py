@@ -3,7 +3,7 @@
 import logging
 import math
 from collections import Counter
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime, time, timedelta
 from typing import Protocol
@@ -105,6 +105,34 @@ class PlusResult:
 
 
 @dataclass(frozen=True)
+class DataGap:
+    """A rule whose data is missing for most stocks: a source outage, not one stock's gap."""
+
+    rule: str
+    missing: int
+    checked: int
+
+
+MIN_GAP_STOCKS = 5  # fewer stocks say nothing about the source
+
+
+def data_gaps(rows: Iterable[PlusResult]) -> list[DataGap]:
+    checked, missing = Counter(), Counter()
+    for row in rows:
+        rules = [(c.code.removesuffix("_MISSING_DATA"), c.status) for c in row.universe]
+        rules += [(c.code.removesuffix("_MISSING_DATA"), c.status) for c in row.knockouts]
+        rules += [(c.id, c.status) for c in row.scorecard.criteria] if row.scorecard else []
+        for rule, status in rules:
+            checked[rule] += 1
+            missing[rule] += status == CriterionStatus.MISSING
+    return [
+        DataGap(rule, missing[rule], checked[rule])
+        for rule in sorted(checked)
+        if checked[rule] >= MIN_GAP_STOCKS and 2 * missing[rule] > checked[rule]
+    ]
+
+
+@dataclass(frozen=True)
 class PlusRun:
     as_of: date
     weights_version: str
@@ -119,6 +147,8 @@ class PlusRun:
     signal_cutoff: datetime | None = None
     fundamentals_source: str = "sec"
     indexes_above_sma: dict[str, bool | None] = field(default_factory=dict)
+    sample_prefilter: bool | None = None  # screens only: the Finviz prefilter of this sample
+    data_gaps: list[DataGap] = field(default_factory=list)
 
 
 @dataclass
@@ -638,6 +668,8 @@ def run_plus(
             shortlist,
             cutoff,
             source_name,
+            sample_prefilter=bool(cfg["universe"]["sample_prefilter"]),
+            data_gaps=data_gaps(results),
         )
 
     if progress:
@@ -727,4 +759,5 @@ def run_plus(
         cutoff,
         source_name,
         index_flags,
+        data_gaps=data_gaps(results),
     )

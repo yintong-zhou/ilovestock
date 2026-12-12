@@ -392,7 +392,9 @@ export function PlusResults({
       {sample.length > 0 && (
         <details className="mb-5 text-sm">
           <summary className="cursor-pointer rounded-sm py-2 font-semibold text-teal-tint">{t('plus.sample')}</summary>
-          <p className="max-w-[65ch] text-muted">{t('plus.sampleNote')}<InfoTip name="Sample composition" /></p>
+          <p className="max-w-[65ch] text-muted">{t('plus.sampleNote')}
+            {run.sample_prefilter != null && ` ${t(run.sample_prefilter ? 'plus.prefilterOn' : 'plus.prefilterOff')}`}
+            <InfoTip name="Sample composition" /></p>
           <ul className="my-2 grid gap-x-4 gap-y-1 sm:grid-cols-3 md:grid-cols-4">
             {sample.map(([ticker, band]) => (
               <li key={ticker}>{ticker} <span className="text-muted">{band}</span></li>
@@ -400,6 +402,9 @@ export function PlusResults({
           </ul>
         </details>
       )}
+      {(run.data_gaps ?? []).map((gap) => (
+        <Message key={gap.rule} kind="error">{t('plus.dataGap', { ...gap, source })}</Message>
+      ))}
       {run.coverage_errors.length > 0 && (
         <details className="mb-4 text-sm text-nd">
           <summary className="cursor-pointer rounded-sm py-2">{t('plus.gaps', { n: run.coverage_errors.length })}</summary>
