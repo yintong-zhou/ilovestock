@@ -141,7 +141,7 @@ const terms: Record<string, string> = {
   'Criteria evaluated': 'Points of the criteria actually scored, out of 100. The Screener does not score momentum or timing, so its total is lower.',
   'Reference entry (USD)': 'Close of the signal day, used to size the position. The real fill is the next opening.',
   'Max entry at open (USD)': 'Highest opening price that still respects the chase limit. Above it the purchase is skipped.',
-  'Sample composition': 'Stocks scored in this run, by market-cap band. With sample_prefilter on in strategies.toml, only stocks that pass the Finviz growth, ROI, PEG and price filters. Valuation ranks use only these stocks.',
+  'Sample composition': 'Stocks scored in this run, by market-cap band. With the Finviz prefilter on (Screener, or sample_prefilter in strategies.toml), only stocks that pass the Finviz growth, ROI, PEG and price filters. Valuation ranks use only these stocks.',
   Evaluation: 'The latest result of the strategy. iGrowth Picking: the fundamental rules. iGrowth+: the scorecard tier and score.',
   Technical: 'The technical side of the latest analysis. iGrowth Picking: the technical rules. iGrowth+: the timing phase and score, then the signal or the reason there is none.',
   Fundamental: 'The fundamental rules of iGrowth Picking: growth, ROE, institutional ownership, dividends, market cap and earnings window.',

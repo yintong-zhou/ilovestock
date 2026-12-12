@@ -7,10 +7,11 @@ import { download, pct, points, rowClick } from '../format'
 import { PlusResults } from '../PlusResults'
 import { analysisHash, growthBasisLabels, profileLabels } from '../strategy'
 import { MethodSelects, StrategySelect } from '../StrategySelect'
-import type { Profile, RunMethodOverrides, ScreenHit, ScreenOut, Strategies } from '../types'
+import type { PlusSample, Profile, RunMethodOverrides, ScreenHit, ScreenOut, Strategies } from '../types'
 import type { Run } from '../useRun'
 
 const MAX_RESULTS = 50 // the list goes to Analysis, which takes at most 50 tickers
+const MAX_PER_BAND = 100 // iGrowth+ sample, same limit as strategies.toml
 
 function Note({ hit, n }: { hit: ScreenHit; n: number }) {
   const { t } = useTranslation()
@@ -50,12 +51,16 @@ export default function Screener({
   const [includeLarge, setIncludeLarge] = useState(false)
   const [selected, setSelected] = useState<Profile>()
   const [methodOverrides, setMethodOverrides] = useState<RunMethodOverrides>({})
+  const [sampleOverrides, setSampleOverrides] = useState<Partial<PlusSample>>({})
   const [open, setOpen] = useState<string | null>(null)
   const { result, error, id, stopped, stopping, start, stop } = job
   const busy = id !== null
-  const valid = Number.isInteger(max) && max >= 1 && max <= MAX_RESULTS
   const profile = selected ?? strategies?.default_profile ?? 'current'
   const methods = { ...strategies?.default_methods, ...methodOverrides }
+  const sample = { ...strategies?.plus_sample, ...sampleOverrides }
+  const perBand = sample.sample_per_band
+  const valid = Number.isInteger(max) && max >= 1 && max <= MAX_RESULTS && (profile !== 'improved'
+    || perBand === undefined || (Number.isInteger(perBand) && perBand >= 1 && perBand <= MAX_PER_BAND))
   const defaultReady = selected !== undefined || strategies !== null
   const tickers = result?.improved?.shortlist ?? result?.hits.map((h) => h.ticker) ?? []
 
@@ -64,7 +69,7 @@ export default function Screener({
     setOpen(null)
     void start((runId) => api.screen(
       max, profile === 'current' && includeLarge, profile,
-      profile === 'current' ? methods : undefined, runId,
+      profile === 'current' ? methods : undefined, profile === 'improved' ? sample : undefined, runId,
     ))
   }
 
@@ -85,7 +90,28 @@ export default function Screener({
               <MethodSelects methods={methods} busy={busy} screening
                 onChange={(change) => setMethodOverrides((previous) => ({ ...previous, ...change }))} />
             )}
+            {profile === 'improved' && (
+              <Field label={t('screener.perBand')} hint={t('screener.perBandHint', { max: MAX_PER_BAND })}>
+                <input
+                  type="number"
+                  min={1}
+                  max={MAX_PER_BAND}
+                  className={inputClass}
+                  disabled={busy}
+                  value={perBand === undefined || Number.isNaN(perBand) ? '' : perBand}
+                  onChange={(e) => setSampleOverrides((previous) => ({ ...previous, sample_per_band: e.target.valueAsNumber }))}
+                />
+              </Field>
+            )}
           </div>
+          {profile === 'improved' && (
+            <label className="flex items-start gap-2 text-sm leading-5">
+              <input type="checkbox" className="mt-0.5 size-4 shrink-0 accent-teal" disabled={busy}
+                checked={sample.sample_prefilter ?? false}
+                onChange={(e) => setSampleOverrides((previous) => ({ ...previous, sample_prefilter: e.target.checked }))} />
+              {t('screener.prefilter')}
+            </label>
+          )}
           {profile === 'current' && (
             <label className="flex items-start gap-2 text-sm leading-5">
               <input type="checkbox" className="mt-0.5 size-4 shrink-0 accent-teal" checked={includeLarge}

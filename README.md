@@ -143,7 +143,12 @@ Analysis evaluates the requested tickers with fundamental and technical
 criteria and gives each a BUY or NO-BUY verdict. For detected setups it shows
 the reference entry, next-open entry limit, and stop.
 By default, the sample includes up to 25 US-listed companies in each of the
-small, mid, large and mega cap bands, ordered by market cap. The scorecard lists
+small, mid, large and mega cap bands, ordered by market cap. With
+`[improved.universe] sample_prefilter = true` in `strategies.toml`, it includes only stocks
+within the Finviz sales and EPS growth, ROI, PEG and price thresholds; valuation ranks then
+compare these stocks only. In the web app, Screener shows **Stocks per cap band** (1 to 100) and
+the prefilter checkbox for iGrowth+: they start from `strategies.toml` and apply to that run.
+The scorecard lists
 unavailable fields and the reasons that block an entry. Each result shows the
 quote observation timestamp used. SEC EDGAR uses eight consecutive available quarters by default.
 Historical evaluations and entry signals use quotes observed by the signal session's close.

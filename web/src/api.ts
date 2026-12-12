@@ -1,4 +1,4 @@
-import type { AnalyzeOut, AppConfig, ArchivedAnalysis, HistoryEdit, HistoryRow, LogOut, PinStatus, PortfolioPosition, Profile, RunMethodOverrides, Running, ScreenOut, Strategies } from './types'
+import type { AnalyzeOut, AppConfig, ArchivedAnalysis, HistoryEdit, HistoryRow, LogOut, PinStatus, PlusSample, PortfolioPosition, Profile, RunMethodOverrides, Running, ScreenOut, Strategies } from './types'
 
 export class ApiError extends Error {
   status: number
@@ -63,8 +63,9 @@ export const api = {
   strategies: () => request<Strategies>('GET', '/api/strategies'),
   analyze: (tickers: string[], finviz_url: string | null, allow_missing: boolean, profile?: Profile, methods?: RunMethodOverrides, run_id?: string) =>
     request<AnalyzeOut>('POST', '/api/analyze', { tickers, finviz_url, allow_missing, profile, ...methods, run_id }),
-  screen: (max: number, include_large: boolean, profile?: Profile, methods?: RunMethodOverrides, run_id?: string) =>
-    request<ScreenOut>('POST', '/api/screen', { max, include_large, profile, ...methods, run_id }),
+  screen: (max: number, include_large: boolean, profile?: Profile, methods?: RunMethodOverrides,
+    sample?: Partial<PlusSample>, run_id?: string) =>
+    request<ScreenOut>('POST', '/api/screen', { max, include_large, profile, ...methods, ...sample, run_id }),
   history: () => request<HistoryRow[]>('GET', '/api/history'),
   archivedAnalyses: (evaluation = false) =>
     request<ArchivedAnalysis[]>('GET', evaluation ? '/api/history/archived?evaluation=true' : '/api/history/archived'),

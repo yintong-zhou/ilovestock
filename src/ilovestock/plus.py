@@ -119,6 +119,7 @@ class PlusRun:
     signal_cutoff: datetime | None = None
     fundamentals_source: str = "sec"
     indexes_above_sma: dict[str, bool | None] = field(default_factory=dict)
+    sample_prefilter: bool | None = None  # screens only: the Finviz prefilter of this sample
 
 
 @dataclass
@@ -638,6 +639,7 @@ def run_plus(
             shortlist,
             cutoff,
             source_name,
+            sample_prefilter=bool(cfg["universe"]["sample_prefilter"]),
         )
 
     if progress:

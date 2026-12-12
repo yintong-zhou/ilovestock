@@ -119,6 +119,7 @@ def test_analysis_loads_only_requested_tickers_and_market_indexes(tmp_path):
     assert source.histories == ["^GSPC", "^DJI", "^IXIC", "AAA", "EURUSD=X"]
     assert source.snapshots == ["AAA"]
     assert analysis.sample == {} and analysis.universe_size == 1
+    assert (scan.sample_prefilter, analysis.sample_prefilter) == (False, None)
     assert analysis.indexes_above_sma == {
         "S&P 500": True,
         "Dow Jones": False,

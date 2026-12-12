@@ -188,8 +188,8 @@ class StrategySettings:
             return Profile.CURRENT, "yoy" if growth_basis is None else growth_basis
         return profile, growth_basis
 
-    def parameters(self, profile: Profile) -> dict:
-        """Validate only the active strategy's parameters."""
+    def parameters(self, profile: Profile, run: dict | None = None) -> dict:
+        """Validate only the active strategy's parameters. `run` overrides the file for one run."""
         if profile != Profile.IMPROVED:
             return {}
         defaults = _DEFAULT_VALUES[profile]
@@ -198,6 +198,7 @@ class StrategySettings:
         if not isinstance(overrides, dict):
             raise ConfigError(f"Invalid strategy setting: {profile}")
         _merge(values, overrides, f"{profile}.")
+        _merge(values, run or {}, f"{profile}.")
         scoring = values["scoring"]
         default_scoring = defaults["scoring"]
         if scoring["weights_version"] == "1.0" and scoring["points"] == default_scoring["points"]:
