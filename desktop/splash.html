@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; img-src 'self'; font-src 'self'; style-src 'unsafe-inline'; script-src 'self'"
+    />
+    <title>iLoveStock</title>
+    <style>
+      @font-face {
+        font-family: Merriweather;
+        src: url("splash-assets/merriweather.woff2") format("woff2");
+        font-weight: 700;
+        font-display: swap;
+      }
+      body {
+        margin: 0;
+        min-height: 100vh;
+        display: grid;
+        place-items: center;
+        background: radial-gradient(ellipse at 50% 43%, #0b3d6280, transparent 65%), #111519;
+        color: #eef3f6;
+      }
+      body::before {
+        content: "";
+        position: fixed;
+        inset: 0;
+        background: radial-gradient(circle, #8ed3e729 1px, transparent 1.2px) center / 24px 24px;
+        mask-image: radial-gradient(ellipse, transparent 15%, #000 42%, transparent 76%);
+      }
+      main {
+        display: grid;
+        justify-items: center;
+        gap: 0.4em;
+        font: 700 min(12vw, 11vh, clamp(42px, 6vw, 84px))/1.2 Merriweather, Georgia, serif;
+      }
+      img {
+        width: 1.36em;
+        filter: drop-shadow(0 0 0.35em #00d9bd29);
+      }
+      h1 {
+        font: inherit;
+        letter-spacing: -0.025em;
+        margin: 0;
+      }
+      h1 span { display: inline-block; }
+      svg { width: 3.2em; overflow: visible; }
+      #pulse {
+        stroke-dasharray: 0.2 1;
+        filter: drop-shadow(0 0 4px #8ed3e799);
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <img src="logo.png" alt="" />
+      <h1 aria-label="iLoveStock">iLoveStock</h1>
+      <svg viewBox="0 0 240 40" fill="none" stroke-width="2" stroke-linecap="round"
+        stroke-linejoin="round" role="status" aria-label="Starting iLoveStock">
+        <defs>
+          <linearGradient id="tint">
+            <stop stop-color="#8ed3e7" stop-opacity="0" />
+            <stop offset=".25" stop-color="#8ed3e7" />
+            <stop offset=".75" stop-color="#75c697" />
+            <stop offset="1" stop-color="#75c697" stop-opacity="0" />
+          </linearGradient>
+          <path id="beat" pathLength="1" d="M1 22 H88 L96 14 104 22 H111 L119 2 127 38 135 16 141 22 H239" />
+        </defs>
+        <use href="#beat" stroke="url(#tint)" opacity=".55" />
+        <use id="pulse" href="#beat" stroke="url(#tint)" stroke-dashoffset="-0.4" />
+      </svg>
+    </main>
+    <script src="splash-assets/motion.js"></script>
+    <script src="splash.js"></script>
+  </body>
+</html>

@@ -8,8 +8,9 @@
   "type": "module",
   "main": "main.js",
   "scripts": {
+    "prestart": "node prepare-splash.mjs",
     "start": "electron .",
-    "dist": "node build-python.mjs && electron-builder --win"
+    "dist": "node build-python.mjs && node prepare-splash.mjs && electron-builder --win"
   },
   "build": {
     "appId": "io.github.yintong-zhou.ilovestock",
@@ -17,6 +18,9 @@
       "main.js",
       "preload.cjs",
       "pin.html",
+      "splash.html",
+      "splash.js",
+      "splash-assets/**",
       "logo.png"
     ],
     "extraResources": [

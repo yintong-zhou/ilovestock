@@ -370,7 +370,7 @@ Build the installer on Windows with Node.js and Python 3.12 (the `py` launcher).
 cd desktop && npm install && npm run dist   # desktop/dist/Installa iLoveStock.exe
 ```
 
-From the repo, `npm start` in `desktop/` opens the same window on the installed `ilovestock` (if the venv is not active: `ILOVESTOCK_BIN=../.venv/Scripts/ilovestock.exe npm start`).
+From the repo, run `npm ci` in `web/` once for the splash screen's Motion bundle and font. Then `npm start` in `desktop/` opens the same window on the installed `ilovestock` (if the venv is not active: `ILOVESTOCK_BIN=../.venv/Scripts/ilovestock.exe npm start`).
 
 ## How the verdict works
 

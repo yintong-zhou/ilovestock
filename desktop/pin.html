@@ -49,7 +49,7 @@
         if (!/^\d{4,8}$/.test(pin)) return show('Use 4 to 8 digits.')
         if (pin !== $('again').value) return show('The two PINs are different.')
         window.ilovestock.setPin(pin)
-        document.body.textContent = 'Starting iLoveStock…'
+        $('form').inert = true
       })
     </script>
   </body>

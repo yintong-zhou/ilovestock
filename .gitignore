@@ -23,6 +23,7 @@ desktop/node_modules/
 landing/node_modules/
 desktop/python/
 desktop/dist/
+desktop/splash-assets/
 src/ilovestock/static/
 
 # Python build output

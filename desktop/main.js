@@ -2,6 +2,7 @@
 import { spawn } from 'node:child_process'
 import path from 'node:path'
 import readline from 'node:readline'
+import { setTimeout as delay } from 'node:timers/promises'
 import { pathToFileURL } from 'node:url'
 import { app, BrowserWindow, dialog, ipcMain, Menu } from 'electron'
 
@@ -15,10 +16,9 @@ const options = {
   env: { ...process.env, PYTHONUNBUFFERED: '1', PYTHONIOENCODING: 'utf-8' },
 }
 const pinPage = path.join(import.meta.dirname, 'pin.html')
-const starting = `data:text/html;charset=utf-8,${encodeURIComponent(
-  '<body style="margin:0;height:100vh;display:grid;place-items:center;background:#0b3d62;' +
-    'color:#eef3f6;font:18px Segoe UI,sans-serif">Starting iLoveStock…</body>',
-)}`
+const splashPage = path.join(import.meta.dirname, 'splash.html')
+const MIN_SPLASH_MS = 3000
+let splashDone
 let win
 let server
 let origin // of the running server: the only site the window may navigate to
@@ -31,6 +31,29 @@ function fail(message) {
   app.quit()
 }
 
+function showSplash() {
+  // Start the timer once the animation is loaded. The server starts in parallel.
+  splashDone = win.loadFile(splashPage)
+    .then(() => delay(MIN_SPLASH_MS))
+    .catch((error) => fail(error.message))
+}
+
+// The CLI prints its URL before uvicorn starts listening. Keep the splash visible
+// instead of navigating to Chromium's connection error page between attempts.
+async function openWhenReady(proc, url) {
+  if (quitting || proc !== server) return
+  try {
+    await fetch(url, { method: 'HEAD', redirect: 'manual', signal: AbortSignal.timeout(300) })
+  } catch {
+    setTimeout(() => openWhenReady(proc, url), 100)
+    return
+  }
+  await splashDone
+  if (quitting || proc !== server) return
+  origin = new URL(url).origin
+  win.loadURL(url)
+}
+
 function start() {
   const proc = spawn(bin, [...cli, 'serve'], options)
   let output = ''
@@ -38,15 +61,16 @@ function start() {
   server = proc
   // The tail only: `serve` writes every warning to stderr, the reason it stopped comes last.
   const keep = (text) => (output = (output + text).slice(-4000))
-  readline.createInterface({ input: proc.stdout }).on('line', (line) => {
+  readline.createInterface({ input: proc.stdout }).on('line', async (line) => {
     keep(`${line}\n`)
     const url = line.match(/http:\/\/127\.0\.0\.1:\d+/)?.[0]
     if (line === ASK_PIN) {
+      await splashDone
+      if (quitting || proc !== server) return
       win.loadFile(pinPage, { query: asked ? { error: '1' } : {} }) // asked again: PIN refused
       asked = true
     } else if (url) {
-      origin = new URL(url).origin
-      win.loadURL(url)
+      openWhenReady(proc, url)
     }
   })
   proc.stderr.on('data', keep)
@@ -70,7 +94,7 @@ async function resetPin() {
   server = null // its exit is expected now
   old?.kill()
   origin = undefined
-  win.loadURL(starting)
+  showSplash()
   const reset = spawn(bin, [...cli, 'pin', 'reset', '--yes'], options)
   const code = await new Promise((resolve) => reset.on('close', resolve))
   if (code !== 0) dialog.showErrorBox('iLoveStock', 'The PIN could not be reset.')
@@ -81,6 +105,7 @@ function createWindow() {
   win = new BrowserWindow({
     width: 1280,
     height: 860,
+    backgroundColor: '#111519',
     icon: path.join(import.meta.dirname, 'logo.png'),
     webPreferences: { preload: path.join(import.meta.dirname, 'preload.cjs') },
   })
@@ -88,17 +113,15 @@ function createWindow() {
   win.webContents.on('will-navigate', (event, target) => {
     if (new URL(target).origin !== origin) event.preventDefault()
   })
-  // `serve` prints the URL just before uvicorn listens: retry while the connection is refused.
-  win.webContents.on('did-fail-load', (_event, code, _text, url) => {
-    if (code === -102 && new URL(url).origin === origin) setTimeout(() => win.loadURL(url), 300)
-  })
-  win.loadURL(starting)
+  showSplash()
 }
 
 // Only pin.html may answer `serve`, and only with what it accepts (one line, 4 to 8 digits).
 ipcMain.on('pin', (event, pin) => {
-  if (event.senderFrame?.url.startsWith(pathToFileURL(pinPage).href) && /^\d{4,8}$/.test(pin))
+  if (event.senderFrame?.url.startsWith(pathToFileURL(pinPage).href) && /^\d{4,8}$/.test(pin)) {
+    showSplash()
     server?.stdin.write(`${pin}\n`)
+  }
 })
 
 if (!app.requestSingleInstanceLock()) app.quit()
